@@ -211,6 +211,12 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
 
     # Fixed time mapping: real start -> frame 1, real merger -> merge_frame.
     t0, t1 = times[0], times[-1]
+    real_duration = float(t1 - t0)
+    fps = bpy.context.scene.render.fps / bpy.context.scene.render.fps_base
+    slowdown = (merge_frame / fps) / real_duration
+    print(f"[gwbpy] Real inspiral duration: {real_duration:.4f} s. "
+          f"On screen: {merge_frame / fps:.2f} s at {fps:.0f} fps "
+          f"({slowdown:.0f}x slower than real time).")
     frame_floats = 1 + (times - t0) / (t1 - t0) * (merge_frame - 1)
 
     # Stop real data at the first sample where the horizons touch.
