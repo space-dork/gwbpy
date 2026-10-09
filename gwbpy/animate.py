@@ -146,7 +146,8 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
 
     print("[gwbpy] Requesting EOB dynamics from physics worker...")
     data = physics.generate_dynamics(m1=m1, m2=m2, f_lower=f_lower)
-
+    print(f"[gwbpy] Requested start {f_lower:.1f} Hz; model actually started at "
+          f"about {float(data['f_start_hz']):.1f} Hz.")
     merger_idx = int(data["merger_idx"])
     times = data["times"][:merger_idx + 1]
     radius_units = data["radius_m"][:merger_idx + 1] / meters_per_unit
@@ -165,7 +166,12 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
           f"On screen: {merge_frame / fps:.2f} s at {fps:.0f} fps "
           f"({slowdown:.0f}x slower than real time).")
     frame_floats = 1 + (times - t0) / (t1 - t0) * (merge_frame - 1)
-
+    k = min(5, len(times) - 1)
+    if k > 0 and frame_floats[k] > frame_floats[0]:
+        rate = (orbital_angle[k] - orbital_angle[0]) / (frame_floats[k] - frame_floats[0])
+        if rate > 0:
+            print(f"[gwbpy] At the start, one orbit takes about "
+                  f"{2 * np.pi / rate:.0f} frames.")
     # Stop real data at the first sample where the horizons touch.
     below = np.where(radius_units <= touch_distance)[0]
     touched = len(below) > 0

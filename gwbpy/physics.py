@@ -2,9 +2,12 @@
 gwbpy.physics
 
 Bridges Blender's Python to the separate physics environment (pyseobnr on
-Python 3.11). On Linux the worker Python is called directly. On Windows,
+Python 3.11), located at ~/.gwbpy/dynamics-env.
+
+On Linux/macOS the environment's Python is called directly. On Windows,
 Blender runs natively while the environment lives inside WSL, so calls go
-through wsl.exe.
+through wsl.exe, using the default WSL distribution (override with the
+GWBPY_WSL_DISTRO environment variable).
 """
 
 import os
@@ -17,43 +20,79 @@ import numpy as np
 WORKER_DIR = os.path.join(os.path.dirname(__file__), "workers")
 IS_WINDOWS = sys.platform == "win32"
 
-# TODO (job 2): hardcoded for the current dev setup. Make these
-# discoverable before publishing.
-WSL_DYNAMICS_PYTHON = "/home/spacedork/pseobtest/bin/python"
-NATIVE_DYNAMICS_PYTHON = os.path.expanduser("~/pseobtest/bin/python")
+ENV_PYTHON_REL = ".gwbpy/dynamics-env/bin/python"
+
+_python_cache = None
 
 
-def _wsl_native_path(win_unc_path: str) -> str:
-    """Convert \\\\wsl$\\Ubuntu\\home\\... into /home/... (WSL's view)."""
-    match = re.match(r"^\\\\wsl\$\\[^\\]+\\(.*)$", win_unc_path)
-    if not match:
-        raise RuntimeError(f"Could not convert to WSL-native path: {win_unc_path}")
-    return "/" + match.group(1).replace("\\", "/")
+def _wsl_prefix() -> list:
+    distro = os.environ.get("GWBPY_WSL_DISTRO")
+    return ["wsl.exe", "-d", distro] if distro else ["wsl.exe"]
 
 
-def _win_path_to_wsl_mount(win_path: str) -> str:
-    """Convert a plain Windows path to its /mnt/<drive> equivalent."""
-    drive, rest = os.path.splitdrive(win_path)
-    return f"/mnt/{drive.rstrip(':').lower()}{rest.replace(chr(92), '/')}"
+def _to_wsl_path(path: str) -> str:
+    """Convert a Windows path (drive letter or \\\\wsl$ share) to the path
+    WSL itself sees. Returns the input unchanged if it isn't a Windows path."""
+    m = re.match(r"^\\\\wsl(?:\$|\.localhost)\\[^\\]+\\(.*)$", path)
+    if m:
+        return "/" + m.group(1).replace("\\", "/")
+    m = re.match(r"^([A-Za-z]):\\(.*)$", path)
+    if m:
+        return f"/mnt/{m.group(1).lower()}/" + m.group(2).replace("\\", "/")
+    return path
 
 
-def _run_worker(worker_name: str, args: list, wsl_python: str, native_python: str) -> None:
+def _find_env_python() -> str:
+    """Locate the physics environment's Python (inside WSL on Windows)."""
+    global _python_cache
+    if _python_cache:
+        return _python_cache
+
+    if IS_WINDOWS:
+        res = subprocess.run(
+            _wsl_prefix() + ["-e", "sh", "-c", "echo $HOME"],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=120,
+        )
+        home = res.stdout.strip()
+        if res.returncode != 0 or not home.startswith("/"):
+            raise RuntimeError(
+                "Could not reach WSL. Install WSL with a Linux distribution, "
+                "or set GWBPY_WSL_DISTRO to the distribution that holds the "
+                "gwbpy physics environment."
+            )
+        python = f"{home}/{ENV_PYTHON_REL}"
+        ok = subprocess.run(
+            _wsl_prefix() + ["-e", "test", "-x", python],
+            capture_output=True, timeout=120,
+        ).returncode == 0
+    else:
+        python = os.path.expanduser(f"~/{ENV_PYTHON_REL}")
+        ok = os.path.exists(python)
+
+    if not ok:
+        raise RuntimeError(
+            f"gwbpy physics environment not found at {python}. "
+            "See the README for how to create it."
+        )
+
+    print(f"[gwbpy] Using physics environment: {python}")
+    _python_cache = python
+    return python
+
+
+def _run_worker(worker_name: str, args: list) -> None:
     worker_path = os.path.join(WORKER_DIR, worker_name)
     if not os.path.exists(worker_path):
         raise RuntimeError(f"Worker script not found: {worker_path}")
 
+    python = _find_env_python()
+
     if IS_WINDOWS:
-        worker_path_native = _wsl_native_path(worker_path)
-        translated_args = [
-            _win_path_to_wsl_mount(a) if re.match(r"^[A-Za-z]:\\", a) else a
-            for a in args
-        ]
-        cmd = ["wsl.exe", "-d", "Ubuntu", "-e", wsl_python,
-               worker_path_native, *translated_args]
+        cmd = _wsl_prefix() + ["-e", python, _to_wsl_path(worker_path),
+                               *[_to_wsl_path(a) for a in args]]
     else:
-        if not os.path.exists(native_python):
-            raise RuntimeError(f"Physics environment not found: {native_python}")
-        cmd = [native_python, worker_path, *args]
+        cmd = [python, worker_path, *args]
 
     print(f"[gwbpy] Running physics worker: {worker_name}")
     process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -80,8 +119,9 @@ def generate_dynamics(m1: float, m2: float, f_lower: float = 20.0,
                        chi1: float = 0.0, chi2: float = 0.0) -> dict:
     """
     EOB dynamics (SEOBNRv5HM via pyseobnr): separation and orbital phase
-    vs time. Returns times (s), radius_m, orbital_angle, merger_idx.
-    m1, m2 in solar masses; chi1, chi2 are aligned dimensionless spins.
+    vs time. Returns times (s), radius_m, orbital_angle, merger_idx,
+    f_start_hz. m1, m2 in solar masses; chi1, chi2 are aligned
+    dimensionless spins.
     """
     with tempfile.TemporaryDirectory() as tmpdir:
         out_path = os.path.join(tmpdir, "dynamics_result.npz")
@@ -89,7 +129,5 @@ def generate_dynamics(m1: float, m2: float, f_lower: float = 20.0,
             "dynamics_worker.py",
             ["--m1", str(m1), "--m2", str(m2), "--f-lower", str(f_lower),
              "--chi1", str(chi1), "--chi2", str(chi2), "--out", out_path],
-            WSL_DYNAMICS_PYTHON, NATIVE_DYNAMICS_PYTHON,
         )
         return _load_npz(out_path)
-
