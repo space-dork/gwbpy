@@ -143,7 +143,20 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
         f_lower = _f_lower_for_initial_separation(m1, m2, initial_separation_km)
         print(f"[gwbpy] initial_separation_km={initial_separation_km} -> "
               f"f_lower={f_lower:.3f} Hz (Kepler approximation)")
-
+    # pyseobnr never starts closer than a Newtonian separation of 10 M
+    # (orbital omega = 10**-1.5 in units of 1/M). Clamp here so the user
+    # sees the limit explicitly instead of the model changing it silently.
+    t_unit = G * (m1 + m2) * M_SUN / C ** 3
+    f_max_start = 10 ** -1.5 / (np.pi * t_unit)
+    if f_lower > f_max_start:
+        print(f"[gwbpy] NOTE: the SEOBNRv5HM model cannot start closer than "
+              f"a separation of 10 M ({10 * t_unit * C / 1000:.0f} km for "
+              f"M = {m1 + m2:g} Msun), which is a GW start frequency of "
+              f"about {f_max_start:.1f} Hz. You asked for {f_lower:.1f} Hz, "
+              f"so the inspiral starts at {f_max_start:.1f} Hz instead "
+              f"(about 5 orbits before merger). To see fewer orbits, "
+              f"use a larger merge_frame or accept the 5-orbit minimum.")
+        f_lower = f_max_start * (1 - 1e-9)
     print("[gwbpy] Requesting EOB dynamics from physics worker...")
     data = physics.generate_dynamics(m1=m1, m2=m2, f_lower=f_lower)
     print(f"[gwbpy] Requested start {f_lower:.1f} Hz; model actually started at "
