@@ -1,13 +1,10 @@
 """
 gwbpy.physics
 
-Bridges Blender's Python to the separate physics environments. On Linux
-the worker Python is called directly. On Windows, Blender runs natively
-while the environments live inside WSL, so calls go through wsl.exe.
-
-Two worker environments currently exist:
-  - gwbpyvenv  : lalsuite/pycbc (strain-based waveform_worker.py)
-  - pseobtest  : pyseobnr on Python 3.11 (dynamics_worker.py)
+Bridges Blender's Python to the separate physics environment (pyseobnr on
+Python 3.11). On Linux the worker Python is called directly. On Windows,
+Blender runs natively while the environment lives inside WSL, so calls go
+through wsl.exe.
 """
 
 import os
@@ -20,11 +17,9 @@ import numpy as np
 WORKER_DIR = os.path.join(os.path.dirname(__file__), "workers")
 IS_WINDOWS = sys.platform == "win32"
 
-# TODO: hardcoded for the current dev setup (WSL distro "Ubuntu", user
-# "spacedork"). Make discoverable/configurable before publishing.
-WSL_WAVEFORM_PYTHON = "/home/spacedork/.gwbpy/gwbpyvenv/bin/python"
+# TODO (job 2): hardcoded for the current dev setup. Make these
+# discoverable before publishing.
 WSL_DYNAMICS_PYTHON = "/home/spacedork/pseobtest/bin/python"
-NATIVE_WAVEFORM_PYTHON = os.path.expanduser("~/.gwbpy/gwbpyvenv/bin/python")
 NATIVE_DYNAMICS_PYTHON = os.path.expanduser("~/pseobtest/bin/python")
 
 
@@ -81,25 +76,11 @@ def _load_npz(out_path: str) -> dict:
     return result
 
 
-def generate_waveform(m1: float, m2: float, f_lower: float = 20.0,
-                       approximant: str = "SEOBNRv4") -> dict:
-    """Strain-based reconstruction (lalsuite/pycbc). Kept for comparison."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        out_path = os.path.join(tmpdir, "waveform_result.npz")
-        _run_worker(
-            "waveform_worker.py",
-            ["--m1", str(m1), "--m2", str(m2), "--f-lower", str(f_lower),
-             "--approximant", approximant, "--out", out_path],
-            WSL_WAVEFORM_PYTHON, NATIVE_WAVEFORM_PYTHON,
-        )
-        return _load_npz(out_path)
-
-
 def generate_dynamics(m1: float, m2: float, f_lower: float = 20.0,
                        chi1: float = 0.0, chi2: float = 0.0) -> dict:
     """
-    Real EOB dynamics (SEOBNRv5HM via pyseobnr): separation and orbital
-    phase vs time. Returns times (s), radius_m, orbital_angle, merger_idx.
+    EOB dynamics (SEOBNRv5HM via pyseobnr): separation and orbital phase
+    vs time. Returns times (s), radius_m, orbital_angle, merger_idx.
     m1, m2 in solar masses; chi1, chi2 are aligned dimensionless spins.
     """
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -111,3 +92,4 @@ def generate_dynamics(m1: float, m2: float, f_lower: float = 20.0,
             WSL_DYNAMICS_PYTHON, NATIVE_DYNAMICS_PYTHON,
         )
         return _load_npz(out_path)
+
