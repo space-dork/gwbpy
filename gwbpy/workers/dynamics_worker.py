@@ -54,7 +54,7 @@ def main():
 
     # Starting GW frequency actually used, from the phase's rate of
     # change over the first few samples (f_gw = 2 * f_orb).
-    n0 = min(5, len(t) - 1)
+    n0 = 1
     f_start_hz = float((phi[n0] - phi[0]) / (t[n0] - t[0]) / (np.pi * t_unit))
     print(f"[worker] requested start: {a.f_lower:.1f} Hz, "
           f"model started at about {f_start_hz:.1f} Hz")

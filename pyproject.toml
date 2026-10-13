@@ -11,3 +11,6 @@ dependencies = ["numpy"]
 
 [tool.setuptools.packages.find]
 include = ["gwbpy*"]
+
+[tool.setuptools.package-data]
+gwbpy = ["scripts/*.sh", "workers/*.py"]

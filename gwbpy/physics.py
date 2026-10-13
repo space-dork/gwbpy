@@ -73,7 +73,7 @@ def _find_env_python() -> str:
     if not ok:
         raise RuntimeError(
             f"gwbpy physics environment not found at {python}. "
-            "See the README for how to create it."
+            "Run gwbpy.setup() first."
         )
 
     print(f"[gwbpy] Using physics environment: {python}")
