@@ -139,6 +139,14 @@ def _animate_circular(m1, m2, frames, separation_m, period_frames,
 
     body1 = _make_sphere("gwbpy_body1", size1)
     body2 = _make_sphere("gwbpy_body2", size2)
+
+    # Record the orbit on the objects so gwbpy.animate_gw_polarization()
+    # can link to this binary (circular mode only).
+    for obj in (body1, body2):
+        obj["gwbpy_mode"] = "circular"
+        obj["gwbpy_period_frames"] = float(period_frames)
+        obj["gwbpy_separation_m"] = float(separation_m)
+        obj["gwbpy_meters_per_unit"] = float(meters_per_unit)
     bpy.context.scene.frame_start = 1
     bpy.context.scene.frame_end = frames
 
