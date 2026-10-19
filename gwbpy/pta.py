@@ -2,13 +2,14 @@
 gwbpy.pta
 
 A pulsar timing array scene: several pulsars around one observer. Each
-pulsar is aimed at the observer, emits a glowing packet whenever a beam
-points at it, and the packet travels along the line and makes the
-observer flash on arrival.
+pulsar is aimed at the observer and emits a signal whenever a beam points
+at it. The signal travels along the line to the observer, drawn either as
+spikes standing on a thin baseline (like the pulse trains in PTA
+graphics) or as glowing packets.
 
 This is a cartoon. Spin periods, light travel times and distances are
 not to scale (real pulsars spin in milliseconds and sit thousands of
-light-years away; here packets cross in tens of frames). The packets
+light-years away; here signals cross in tens of frames). The pulses
 leave and arrive at perfectly steady rates: no gravitational wave acts
 on them yet.
 """
@@ -19,12 +20,14 @@ import numpy as np
 
 try:
     import bpy
+    from mathutils import Vector
 except ImportError:
     bpy = None
+    Vector = None
 
 from .animate import _set_linear_interpolation
 from .materials import make_material, rgba
-from .pulsar import animate_pulsar, _uv_sphere_mesh
+from .pulsar import animate_pulsar, _uv_sphere_mesh, _cone_mesh
 
 _PALETTE = ["#66ccff", "#ff8866", "#aaff66", "#cc88ff",
             "#ffdd55", "#66ffcc", "#ff66aa", "#99aaff"]
@@ -41,6 +44,27 @@ def _color_list(colors, n):
     if not seq:
         raise ValueError("pulsar_colors is empty.")
     return [seq[i % len(seq)] for i in range(n)]
+
+
+def _tube_mesh(name: str, length: float, radius: float, segments: int = 6):
+    """A thin open tube along local +z, from z = 0 to z = length."""
+    verts = []
+    for z in (0.0, length):
+        for i in range(segments):
+            a = 2.0 * np.pi * i / segments
+            verts.append((radius * np.cos(a), radius * np.sin(a), z))
+    faces = [(i, (i + 1) % segments, segments + (i + 1) % segments, segments + i)
+             for i in range(segments)]
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    return mesh
+
+
+def _euler_pointing(direction):
+    """Euler rotation that turns an object's local +z axis toward `direction`."""
+    v = Vector((float(direction[0]), float(direction[1]), float(direction[2])))
+    return v.to_track_quat('Z', 'Y').to_euler()
 
 
 def _remove_old_pta(name):
@@ -73,9 +97,13 @@ def animate_pta(n_pulsars: int = 5,
                 beam_width_deg: float = 6.0,
                 beam_length: float = None,
                 travel_frames: float = 60.0,
+                signal_style: str = "spikes",
+                show_lines: bool = None,
+                spike_height: float = None,
+                line_radius: float = None,
                 packet_size: float = None,
                 flash_frames: float = 3.0,
-                flash_gain: float = 1.6,
+                flash_gain: float = 1.0,
                 pulsar_colors=None,
                 frames: int = None,
                 max_packets: int = 1500,
@@ -85,11 +113,16 @@ def animate_pta(n_pulsars: int = 5,
     Pulsar timing array scene: pulsars around one observer.
 
     Each pulsar spins, with its beams aimed so that one sweeps across the
-    observer every rotation. When a beam points at the observer, a
-    glowing packet leaves the pulsar, travels to the observer in a
-    straight line, and the observer flashes when it arrives. Distant
-    pulsars take longer: the packet speed is set so that the farthest
-    pulsar's packets take travel_frames frames.
+    observer every rotation. When a beam points at the observer, a signal
+    leaves the pulsar, travels to the observer in a straight line, and
+    disappears into it. Distant pulsars take longer: the speed is set so
+    that the farthest pulsar's signals take travel_frames frames.
+
+    signal_style chooses how a signal looks: "spikes" (default) draws a
+    thin line from each pulsar to the observer with spikes traveling along
+    it, like the pulse trains in PTA graphics; "packets" draws glowing
+    spheres (no line unless show_lines=True). The spikes are uniform and
+    stylized, not real pulse profiles.
 
     Random choices (positions, spin periods, starting phases, which way
     each spin axis leans) come from `seed`, so a scene can be reproduced.
@@ -99,7 +132,7 @@ def animate_pta(n_pulsars: int = 5,
     light-years away). The pulses arrive at perfectly steady rates; no
     gravitational wave acts on them yet. Everything is created in a
     collection named after `name`, with one child collection per pulsar
-    and one for the packets.
+    and one for the signals.
 
     Parameters
     ----------
@@ -114,11 +147,12 @@ def animate_pta(n_pulsars: int = 5,
         Seed for the random choices.
     observer_position : tuple
         Observer location (the "Earth" of the scene).
-    observer_size, pulsar_radius, packet_size : float, optional
+    observer_size, pulsar_radius : float, optional
         Sphere radii in Blender units (defaults: pulsar 4% of the median
-        distance, observer twice that, packet 40% of the pulsar).
+        distance, observer twice that).
     observer_color : tuple or str
-        Observer color.
+        Observer color. There is no Earth model yet; a blue sphere
+        (for example "#2a62d9") is the stand-in.
     period_frames : float or sequence
         Frames per rotation. A single number is a base value that is
         randomized per pulsar by a factor of 0.75 to 1.35 if vary_periods
@@ -127,22 +161,35 @@ def animate_pta(n_pulsars: int = 5,
         Randomize the spin periods (see above).
     beam_tilt_deg, beam_width_deg : float
         Beam geometry, as in animate_pulsar(). With a tilt of 0 the beams
-        never sweep and no packets are made.
+        never sweep and no signals are made.
     beam_length : float, optional
         Beam length (default 6 pulsar radii).
     travel_frames : float
-        Frames the farthest pulsar's packets take to reach the observer.
+        Frames the farthest pulsar's signals take to reach the observer.
+    signal_style : str
+        "spikes" or "packets" (see above).
+    show_lines : bool, optional
+        Draw the baseline from each pulsar to the observer (default: True
+        for spikes, False for packets).
+    spike_height : float, optional
+        Spike height (default 1.5 pulsar radii).
+    line_radius : float, optional
+        Baseline thickness (default 5% of the pulsar radius).
+    packet_size : float, optional
+        Packet radius (default 40% of the pulsar radius).
     flash_frames : float
         Half-width of the observer flash, in frames.
     flash_gain : float
-        Observer size multiplier at the peak of a flash.
+        Observer size multiplier at the peak of a flash. The default 1.0
+        means no flashing, because a PTA has pulses almost constantly; try
+        1.3 to 1.6 to turn it on.
     pulsar_colors : tuple, str or sequence, optional
         One color for all, or a list cycled over the pulsars. Default: a
-        palette. Star, beams and packets share a pulsar's color.
+        palette. Star, beams and signals share a pulsar's color.
     frames : int, optional
         Clip length (default 300). Sets the scene's end frame.
     max_packets : int
-        Refuse to run if the scene would need more packets than this.
+        Refuse to run if the scene would need more signals than this.
     replace : bool
         Remove the previous scene with this name first.
     name : str
@@ -154,6 +201,11 @@ def animate_pta(n_pulsars: int = 5,
         raise ValueError("travel_frames must be positive.")
     if not isinstance(name, str) or not name.strip():
         raise ValueError("name must be a non-empty string.")
+    style = str(signal_style).strip().lower()
+    if style not in ("spikes", "packets"):
+        raise ValueError("signal_style must be 'spikes' or 'packets'.")
+    if show_lines is None:
+        show_lines = (style == "spikes")
     if not replace and name in bpy.data.collections:
         raise ValueError(
             f"A PTA scene called {name!r} already exists. Give this one a "
@@ -200,6 +252,10 @@ def animate_pta(n_pulsars: int = 5,
         observer_size = 2.0 * pulsar_radius
     if packet_size is None:
         packet_size = 0.4 * pulsar_radius
+    if spike_height is None:
+        spike_height = 1.5 * pulsar_radius
+    if line_radius is None:
+        line_radius = 0.05 * pulsar_radius
     if beam_length is None:
         beam_length = 6.0 * pulsar_radius
     if np.any(dists <= pulsar_radius + observer_size):
@@ -219,7 +275,7 @@ def animate_pta(n_pulsars: int = 5,
     est = float(np.sum((frames + travel) / periods))
     if est > max_packets:
         raise ValueError(
-            f"This scene needs about {est:.0f} packets, more than max_packets="
+            f"This scene needs about {est:.0f} signals, more than max_packets="
             f"{max_packets}. Use fewer pulsars, a larger period_frames or fewer "
             f"frames, or raise max_packets.")
 
@@ -230,14 +286,15 @@ def animate_pta(n_pulsars: int = 5,
 
     print(f"[gwbpy] PTA '{name}': {n} pulsars, distances "
           f"{dists.min():.3g} to {dists.max():.3g} units, spin periods "
-          f"{periods.min():.1f} to {periods.max():.1f} frames, seed {seed}.")
-    print(f"[gwbpy] Packets travel at {speed:.3g} units per frame "
+          f"{periods.min():.1f} to {periods.max():.1f} frames, seed {seed}, "
+          f"signals drawn as {style}.")
+    print(f"[gwbpy] Signals travel at {speed:.3g} units per frame "
           f"({travel.min():.0f} to {travel.max():.0f} frames to arrive). "
           f"NOT TO SCALE: spin periods, travel times and distances are cartoons, "
           f"and no gravitational wave acts on the pulses.")
     if beam_tilt_deg == 0:
         print("[gwbpy] WARNING: beam_tilt_deg = 0 means the beams never sweep, "
-              "so no packets will be made.")
+              "so no signals will be made.")
 
     if replace:
         _remove_old_pta(name)
@@ -271,26 +328,61 @@ def animate_pta(n_pulsars: int = 5,
     total = sum(len(info["pulse_frames"]) for info in infos)
     if total > max_packets:
         _remove_old_pta(name)
-        raise ValueError(f"This scene needs {total} packets, more than max_packets="
+        raise ValueError(f"This scene needs {total} signals, more than max_packets="
                          f"{max_packets}. Nothing was created.")
 
-    # The packets.
+    # The signals (and their baselines).
     pcoll = bpy.data.collections.new(f"{name}_packets")
     coll.children.link(pcoll)
     arrivals = []
     for i in range(n):
+        u = (obs_pos - pos[i]) / dists[i]
+        up = np.array([0.0, 0.0, 1.0]) - u[2] * u      # spikes point "up" in the scene
+        if np.linalg.norm(up) < 0.2:
+            up = np.array([1.0, 0.0, 0.0]) - u[0] * u
+        up = up / np.linalg.norm(up)
+        # Drawn from the star's surface to the observer's surface. The
+        # timing still uses the center-to-center travel time.
+        p0 = pos[i] + u * pulsar_radius
+        p1 = obs_pos - u * observer_size
+
+        if show_lines:
+            seg = float(np.linalg.norm(p1 - p0))
+            line_mesh = _tube_mesh(f"{name}_line_mesh_{i}", seg, line_radius)
+            line_mesh.materials.append(
+                make_material(f"{name}_line_{i}", cols[i], emission=0.8, roughness=1.0))
+            line = bpy.data.objects.new(f"{name}_line_{i}", line_mesh)
+            pcoll.objects.link(line)
+            line.location = tuple(float(c) for c in p0)
+            line.rotation_euler = _euler_pointing(u)
+
         pf = infos[i]["pulse_frames"]
         if not pf:
             continue
-        mesh_i = _uv_sphere_mesh(f"{name}_packet_mesh_{i}", packet_size, u=12, v=6)
-        mesh_i.materials.append(
-            make_material(f"{name}_packet_{i}", cols[i], emission=4.0, roughness=0.5))
-        start = tuple(float(c) for c in pos[i])
-        end = tuple(float(c) for c in obs_pos)
+
+        if style == "spikes":
+            mesh_i = _cone_mesh(f"{name}_spike_mesh_{i}", spike_height,
+                                float(np.arctan(0.12)), segments=6)
+            mesh_i.materials.append(
+                make_material(f"{name}_spike_{i}", cols[i], emission=4.0, roughness=0.5))
+            start = p0 + up * spike_height
+            end = p1 + up * spike_height
+            rot = _euler_pointing(-up)    # the cone opens toward the baseline
+            tag = "spike"
+        else:
+            mesh_i = _uv_sphere_mesh(f"{name}_packet_mesh_{i}", packet_size, u=12, v=6)
+            mesh_i.materials.append(
+                make_material(f"{name}_packet_{i}", cols[i], emission=4.0, roughness=0.5))
+            start, end, rot, tag = pos[i], obs_pos, None, "packet"
+        start = tuple(float(c) for c in start)
+        end = tuple(float(c) for c in end)
+
         for k, fe in enumerate(pf):
             fa = fe + float(travel[i])
-            obj = bpy.data.objects.new(f"{name}_packet_{i}_{k}", mesh_i)
+            obj = bpy.data.objects.new(f"{name}_{tag}_{i}_{k}", mesh_i)
             pcoll.objects.link(obj)
+            if rot is not None:
+                obj.rotation_euler = rot
             obj.location = start
             obj.scale = (0.0, 0.0, 0.0)
             obj.keyframe_insert(data_path="scale", frame=fe - 0.5)
@@ -305,8 +397,8 @@ def animate_pta(n_pulsars: int = 5,
             _set_linear_interpolation(obj)
             arrivals.append(fa)
 
-    # The observer flashes on each arrival.
-    if arrivals:
+    # Optionally, the observer flashes on each arrival.
+    if arrivals and flash_gain != 1.0:
         arr = np.array(arrivals)
         fw = float(flash_frames)
         pts = {1.0, float(frames)}
@@ -320,10 +412,10 @@ def animate_pta(n_pulsars: int = 5,
             obs.scale = (s, s, s)
             obs.keyframe_insert(data_path="scale", frame=f)
         _set_linear_interpolation(obs)
-    else:
-        print("[gwbpy] NOTE: no pulses were emitted, so the observer never flashes.")
+    elif not arrivals:
+        print("[gwbpy] NOTE: no pulses were emitted, so nothing travels to the observer.")
 
     scene.frame_set(1)
     per = ", ".join(f"{len(info['pulse_frames'])}" for info in infos)
-    print(f"[gwbpy] animate_pta complete: {total} packets (per pulsar: {per}), "
+    print(f"[gwbpy] animate_pta complete: {total} {style} (per pulsar: {per}), "
           f"{frames} frames, collection '{coll.name}'.")

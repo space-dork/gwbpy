@@ -193,8 +193,10 @@ def animate_pulsar(radius: float = 1.0,
     beam_width_deg : float
         Half-opening angle of each beam cone, degrees.
     beam_length : float, optional
-        Beam length in Blender units (default 90% of the observer
-        distance, or 8 radii with no observer).
+        Beam length in Blender units (default 8 star radii, or 90% of
+        the observer distance if that is shorter). A cone's width grows
+        with its length, so very long beams look fat; lower
+        beam_width_deg to slim them.
     spin_tilt_deg : float
         Tilts the whole pulsar (spin axis) about the y axis. Ignored when
         observer is given.
@@ -285,7 +287,8 @@ def animate_pulsar(radius: float = 1.0,
     elif observer_distance is None:
         observer_distance = 10.0 * radius
     if beam_length is None:
-        beam_length = 0.9 * observer_distance if (show_observer or aimed) else 8.0 * radius
+        beam_length = (min(0.9 * observer_distance, 8.0 * radius)
+                       if (show_observer or aimed) else 8.0 * radius)
     if observer_size is None:
         observer_size = 0.3 * radius
     if beam_length <= radius:
