@@ -10,8 +10,13 @@ Physics-driven animation of a compact binary in Blender.
   steady sources such as continuous-wave binaries. No physics environment
   is needed.
 
+Each body is a black hole (BH) or a neutron star (NS), chosen with the
+`system` parameter.
+
 Units convention: all masses (m1, m2) are in solar masses (M_sun).
 """
+
+import re
 
 import numpy as np
 
@@ -22,10 +27,19 @@ except ImportError:
     bpy = None
     bmesh = None
 
+from .materials import make_material, rgba
+
 # Physical constants (SI units)
 G = 6.67430e-11
 C = 2.99792458e8
 M_SUN = 1.98892e30  # kg
+
+_SYSTEM_KINDS = {
+    "BHBH": ("BH", "BH"),
+    "NSNS": ("NS", "NS"),
+    "BHNS": ("BH", "NS"),
+    "NSBH": ("NS", "BH"),
+}
 
 
 def _schwarzschild_radius_m(mass_solar: float) -> float:
@@ -48,6 +62,77 @@ def _separation_for_f_gw(m1: float, m2: float, f_gw: float) -> float:
     total_mass_kg = (m1 + m2) * M_SUN
     omega = np.pi * f_gw
     return (G * total_mass_kg / omega ** 2) ** (1.0 / 3.0)
+
+
+def _estimated_orbits(m1: float, m2: float, f_gw: float) -> float:
+    """Leading-order Newtonian estimate of the number of orbits from GW
+    frequency f_gw to merger. Usually a little high."""
+    chirp_mass = (m1 * m2) ** 0.6 / (m1 + m2) ** 0.2
+    tc = chirp_mass * G * M_SUN / C ** 3
+    n_gw_cycles = (1.0 / 32.0) * np.pi ** (-8.0 / 3.0) * tc ** (-5.0 / 3.0) * f_gw ** (-5.0 / 3.0)
+    return n_gw_cycles / 2.0
+
+
+def _parse_system(system):
+    """Parse 'BHBH', 'NS-NS', 'bh ns', ... into a canonical key and kinds."""
+    key = re.sub(r"[^A-Za-z]", "", str(system)).upper()
+    key = {"BH": "BHBH", "NS": "NSNS"}.get(key, key)
+    if key not in _SYSTEM_KINDS:
+        raise ValueError(
+            f"Unknown system {system!r}. Use 'BHBH', 'NSNS', 'BHNS' (m1 is the "
+            f"black hole, m2 the neutron star) or 'NSBH' (m1 neutron star, m2 "
+            f"black hole). Case, hyphens and spaces are ignored."
+        )
+    return key, _SYSTEM_KINDS[key]
+
+
+def _body_radius_m(kind: str, mass_solar: float, ns_radius_km: float) -> float:
+    if kind == "NS":
+        return ns_radius_km * 1000.0
+    return _schwarzschild_radius_m(mass_solar)
+
+
+def _prepare_bodies(system, m1, m2, ns_radius_km, inspiral):
+    """Parse the system, compute true body radii (meters), print what was
+    chosen, and warn about questionable inputs."""
+    key, kinds = _parse_system(system)
+    names = {"BH": "black hole", "NS": "neutron star"}
+    radii = []
+    parts = []
+    for n, (kind, mass) in enumerate(zip(kinds, (m1, m2)), start=1):
+        radius_m = _body_radius_m(kind, mass, ns_radius_km)
+        if kind == "NS":
+            if mass > 3.0:
+                print(f"[gwbpy] NOTE: m{n} = {mass:g} Msun is above the usual "
+                      f"upper limit for a neutron star (roughly 2 to 3 Msun); "
+                      f"such an object may be a black hole.")
+            if radius_m <= _schwarzschild_radius_m(mass):
+                print(f"[gwbpy] WARNING: ns_radius_km={ns_radius_km:g} is smaller "
+                      f"than the Schwarzschild radius of m{n} "
+                      f"({_schwarzschild_radius_m(mass) / 1000:.1f} km); an object "
+                      f"that compact would be a black hole.")
+        parts.append(f"m{n} = {mass:g} Msun {names[kind]} (radius {radius_m / 1000:.3g} km)")
+        radii.append(radius_m)
+    print(f"[gwbpy] System {key}: " + "; ".join(parts) + ".")
+    if "NS" in kinds:
+        if inspiral:
+            print("[gwbpy] NOTE: the orbit comes from a binary-BLACK-HOLE model "
+                  "(SEOBNRv5HM) and stops at stellar contact. Tides, disruption "
+                  "and matter effects are not modeled.")
+        else:
+            print("[gwbpy] NOTE: tides and matter effects are not modeled.")
+    return kinds, radii[0], radii[1]
+
+
+def _style_body(obj, kind, style):
+    """Give a body its material: black matte for BH, optionally glowing for NS."""
+    if kind == "NS":
+        strength = style["glow_strength"] if style["glow"] else 0.0
+        mat = make_material("gwbpy_ns", style["ns_color"], emission=strength, roughness=0.4)
+    else:
+        mat = make_material("gwbpy_bh", style["bh_color"], roughness=1.0, specular=0.0)
+    obj.data.materials.clear()
+    obj.data.materials.append(mat)
 
 
 def _make_sphere(name: str, radius: float):
@@ -93,7 +178,8 @@ def _slowdown_text(slowdown: float) -> str:
 
 
 def _animate_circular(m1, m2, frames, separation_m, period_frames,
-                      meters_per_unit, body_scale, show_paths):
+                      meters_per_unit, body_scale, show_paths,
+                      radius1_m, radius2_m, style):
     """Constant circular orbit (Newtonian, Kepler's third law)."""
     if frames < 2:
         raise ValueError("frames must be at least 2.")
@@ -101,12 +187,10 @@ def _animate_circular(m1, m2, frames, separation_m, period_frames,
         raise ValueError("period_frames must be positive.")
 
     total_mass_kg = (m1 + m2) * M_SUN
-    r_sch1_m = _schwarzschild_radius_m(m1)
-    r_sch2_m = _schwarzschild_radius_m(m2)
-    if separation_m <= r_sch1_m + r_sch2_m:
+    if separation_m <= radius1_m + radius2_m:
         raise ValueError(
             f"Separation ({separation_m / 1000:.1f} km) is not larger than the "
-            f"sum of the Schwarzschild radii ({(r_sch1_m + r_sch2_m) / 1000:.1f} km)."
+            f"sum of the body radii ({(radius1_m + radius2_m) / 1000:.1f} km)."
         )
 
     gm_over_c2 = G * total_mass_kg / C ** 2   # "M" in meters
@@ -131,14 +215,16 @@ def _animate_circular(m1, m2, frames, separation_m, period_frames,
               f"the motion will look jerky or aliased. Use period_frames >= 4.")
 
     r_units = separation_m / meters_per_unit
-    size1 = r_sch1_m / meters_per_unit * body_scale
-    size2 = r_sch2_m / meters_per_unit * body_scale
+    size1 = radius1_m / meters_per_unit * body_scale
+    size2 = radius2_m / meters_per_unit * body_scale
     print(f"[gwbpy] Separation = {r_units:.3g} Blender units; "
           f"sphere radii {size1:.3g} / {size2:.3g} units "
           f"(body_scale = {body_scale:g}).")
 
     body1 = _make_sphere("gwbpy_body1", size1)
     body2 = _make_sphere("gwbpy_body2", size2)
+    _style_body(body1, style["kinds"][0], style)
+    _style_body(body2, style["kinds"][1], style)
 
     # Record the orbit on the objects so gwbpy.animate_gw_polarization()
     # can link to this binary (circular mode only).
@@ -147,6 +233,7 @@ def _animate_circular(m1, m2, frames, separation_m, period_frames,
         obj["gwbpy_period_frames"] = float(period_frames)
         obj["gwbpy_separation_m"] = float(separation_m)
         obj["gwbpy_meters_per_unit"] = float(meters_per_unit)
+
     bpy.context.scene.frame_start = 1
     bpy.context.scene.frame_end = frames
 
@@ -181,6 +268,7 @@ def _animate_circular(m1, m2, frames, separation_m, period_frames,
 
 
 def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
+                             system: str = "BHBH",
                              merge_frame: int = 200,
                              frames: int = None,
                              f_lower: float = 40.0,
@@ -189,24 +277,46 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
                              inspiral: bool = True,
                              period_frames: float = 60.0,
                              body_scale: float = 1.0,
+                             ns_radius_km: float = 12.0,
+                             bh_color=(0.0, 0.0, 0.0),
+                             ns_color=(0.4, 0.8, 1.0),
+                             glow: bool = True,
+                             glow_strength: float = 4.0,
+                             max_orbits: float = 300.0,
                              close_merger: bool = True,
                              max_close_frames: float = 30.0,
                              show_paths: bool = True):
     """
-    Animate a compact binary as two spheres at their Schwarzschild radii.
+    Animate a compact binary as two spheres.
+
+    system chooses what the bodies are:
+        "BHBH"  two black holes (default)
+        "NSNS"  two neutron stars
+        "BHNS"  m1 is a black hole, m2 a neutron star
+        "NSBH"  m1 is a neutron star, m2 a black hole
+    Case, hyphens and spaces are ignored, and "BH" / "NS" alone mean BHBH
+    / NSNS. Black holes are drawn at their Schwarzschild radius. Neutron
+    stars are drawn at the fixed radius ns_radius_km (typical, and
+    equation-of-state dependent; real radii are roughly 10 to 14 km).
+    Neutron stars glow by default. The glow is a styling choice, not
+    physics, and shows in Material Preview or renders (the Solid viewport
+    shows the plain color).
 
     Two modes:
 
     inspiral=True (default): physics-driven inspiral and merger from
     SEOBNRv5HM effective-one-body dynamics (pyseobnr). Requires the
-    physics environment (run gwbpy.setup() once).
+    physics environment (run gwbpy.setup() once). This is a binary BLACK
+    HOLE model: for systems with neutron stars it is used until the
+    bodies touch, and tides, disruption and matter effects are NOT
+    modeled.
 
     inspiral=False: a steady circular orbit from Newtonian Kepler's law,
     with no orbital decay, for sources such as continuous-wave binaries.
     No physics environment is needed. This is the Newtonian
     approximation, adequate at wide separations (a warning is printed
-    below about 10 M). merge_frame, close_merger and max_close_frames
-    are ignored in this mode.
+    below about 10 M). merge_frame, close_merger, max_close_frames and
+    max_orbits are ignored in this mode.
 
     Physics inputs: m1, m2 (solar masses), and the orbit size from
     initial_separation_km OR f_lower. With inspiral=True these set the
@@ -220,11 +330,11 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
     the dynamics end. frames is the total clip length (default
     merge_frame + 50). Real time is stretched; the slowdown factor is
     printed. If frames < merge_frame, the clip ends before the merger.
-    Real data is used until the sum of the Schwarzschild radii is reached
-    or the data ends. If close_merger is True, any remaining gap is
-    closed by continuing the measured rotation rate and inward speed
-    (minimum 1 frame, at most max_close_frames). That closing step is a
-    visual stand-in, not physics. The merged state is then held.
+    Real data is used until the bodies touch or the data ends. If
+    close_merger is True, any remaining gap is closed by continuing the
+    measured rotation rate and inward speed (minimum 1 frame, at most
+    max_close_frames). That closing step is a visual stand-in, not
+    physics. The merged state is then held.
 
     Timing inputs (inspiral=False): period_frames is the number of frames
     per orbit, and frames is the total clip length (default 240). The
@@ -232,14 +342,14 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
 
     Separation in inspiral mode is the EOB radial coordinate, not a
     literal horizon position. Each body sits at its Newtonian
-    center-of-mass fraction of the separation. Spheres are drawn at the
-    Schwarzschild radius, which is not the physical size of a neutron
-    star.
+    center-of-mass fraction of the separation.
 
     Parameters
     ----------
     m1, m2 : float
-        Masses, in solar masses (M_sun).
+        Masses, in solar masses (M_sun). Their order follows `system`.
+    system : str
+        "BHBH", "NSNS", "BHNS" or "NSBH" (see above).
     merge_frame : int
         (inspiral) Frame at which the dynamics end (merger).
     frames : int, optional
@@ -248,6 +358,7 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
         Starting GW frequency in Hz (inspiral), or the constant GW
         frequency (circular). Ignored if initial_separation_km is given.
         In inspiral mode it is capped at about 2044 / (m1 + m2) Hz.
+        Neutron-star systems have long inspirals, so use a few hundred Hz.
     initial_separation_km : float, optional
         Separation in km. Overrides f_lower.
     meters_per_unit : float
@@ -259,6 +370,18 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
     body_scale : float
         Multiplies the sphere radii only, for visibility. Contact
         detection in inspiral mode still uses the true radii.
+    ns_radius_km : float
+        Radius of neutron stars, in km.
+    bh_color, ns_color : tuple or str
+        Colors: (r, g, b) numbers from 0 to 1 (as in Blender's color
+        picker) or a hex string such as "#66ccff".
+    glow : bool
+        Neutron stars emit light (styling only).
+    glow_strength : float
+        Emission strength of the glow.
+    max_orbits : float
+        (inspiral) Refuse to run if the estimated number of orbits
+        exceeds this (long runs alias and make huge numbers of keyframes).
     close_merger : bool
         (inspiral) Schematically close any remaining gap into one object.
     max_close_frames : float
@@ -269,6 +392,12 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
     if bpy is None:
         raise RuntimeError("animate_binary_physical() must be called from inside Blender.")
 
+    rgba(bh_color)   # validate colors early
+    rgba(ns_color)
+    kinds, radius1_m, radius2_m = _prepare_bodies(system, m1, m2, ns_radius_km, inspiral)
+    style = dict(kinds=kinds, bh_color=bh_color, ns_color=ns_color,
+                 glow=glow, glow_strength=glow_strength)
+
     if not inspiral:
         if frames is None:
             frames = 240
@@ -277,7 +406,8 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
         else:
             separation_m = _separation_for_f_gw(m1, m2, f_lower)
         _animate_circular(m1, m2, int(frames), separation_m, period_frames,
-                          meters_per_unit, body_scale, show_paths)
+                          meters_per_unit, body_scale, show_paths,
+                          radius1_m, radius2_m, style)
         return
 
     from . import physics
@@ -306,6 +436,18 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
               f"orbits; a larger merge_frame only slows the rotation on screen.")
         f_lower = f_max_start * (1 - 1e-9)
 
+    n_est = _estimated_orbits(m1, m2, f_lower)
+    print(f"[gwbpy] Estimated orbits from {f_lower:.1f} Hz to merger: about "
+          f"{n_est:.0f} (leading-order Newtonian estimate, usually a little high).")
+    if n_est > max_orbits:
+        raise ValueError(
+            f"About {n_est:.0f} orbits is more than max_orbits={max_orbits:g}; it "
+            f"would alias and create a huge number of keyframes. Raise f_lower "
+            f"(for this system, a start near "
+            f"{f_lower * (n_est / max(max_orbits / 3, 1.0)) ** 0.6:.0f} Hz gives roughly "
+            f"{max_orbits / 3:.0f} orbits), or raise max_orbits to override."
+        )
+
     print("[gwbpy] Requesting EOB dynamics from physics worker...")
     data = physics.generate_dynamics(m1=m1, m2=m2, f_lower=f_lower)
     print(f"[gwbpy] Requested start {f_lower:.1f} Hz; model actually started at "
@@ -316,8 +458,8 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
     radius_units = data["radius_m"][:merger_idx + 1] / meters_per_unit
     orbital_angle = data["orbital_angle"][:merger_idx + 1]
 
-    size1 = _schwarzschild_radius_m(m1) / meters_per_unit
-    size2 = _schwarzschild_radius_m(m2) / meters_per_unit
+    size1 = radius1_m / meters_per_unit
+    size2 = radius2_m / meters_per_unit
     touch_distance = size1 + size2   # true radii, regardless of body_scale
     if body_scale != 1.0:
         print(f"[gwbpy] NOTE: body_scale={body_scale:g} enlarges the drawn "
@@ -340,7 +482,7 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
             print(f"[gwbpy] At the start, one orbit takes about "
                   f"{2 * np.pi / rate:.0f} frames.")
 
-    # Stop real data at the first sample where the horizons touch.
+    # Stop real data at the first sample where the bodies touch.
     below = np.where(radius_units <= touch_distance)[0]
     touched = len(below) > 0
     if touched:
@@ -349,7 +491,7 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
         radius_units = radius_units[:end_i + 1]
         orbital_angle = orbital_angle[:end_i + 1]
         times = times[:end_i + 1]
-        print(f"[gwbpy] Horizons touch at frame {frame_floats[-1]:.1f}.")
+        print(f"[gwbpy] Bodies touch at frame {frame_floats[-1]:.1f}.")
     n_real = len(times)
 
     # Aliasing check: how far do the bodies turn between whole frames?
@@ -382,6 +524,8 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
 
     body1 = _make_sphere("gwbpy_body1", size1 * body_scale)
     body2 = _make_sphere("gwbpy_body2", size2 * body_scale)
+    _style_body(body1, kinds[0], style)
+    _style_body(body2, kinds[1], style)
     bpy.context.scene.frame_start = 1
     bpy.context.scene.frame_end = frames
 
@@ -450,4 +594,4 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
     print(f"[gwbpy] animate_binary_physical complete: {len(keep)} real keyframes, "
           f"merger mapped to frame {merge_frame}, clip length {frames}, "
           f"schematic closing step: {closing_frames:.1f} frames, "
-          f"r_sch = {size1:.3e}/{size2:.3e} units")
+          f"radii = {size1:.3e}/{size2:.3e} units")

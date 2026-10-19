@@ -27,6 +27,8 @@ ignoring light travel time: face-on, the ring is stretched perpendicular
 to the line joining the two bodies. Check conventions before quoting it.
 """
 
+import re
+
 import numpy as np
 
 try:
@@ -37,6 +39,7 @@ except ImportError:
     bmesh = None
 
 from .animate import _set_linear_interpolation
+from .materials import make_material
 
 
 def _sphere_mesh(name: str, radius: float):
@@ -48,18 +51,31 @@ def _sphere_mesh(name: str, radius: float):
     return mesh
 
 
-def _remove_old_rings():
-    """Remove collections, objects and meshes made by earlier calls."""
-    for coll in [c for c in bpy.data.collections if c.name.startswith("gwbpy_ring")]:
+def _remove_old_rings(name="gwbpy_ring"):
+    """Remove the collection called `name` and everything in it, plus the
+    meshes and materials that become unused. Other rings are left alone."""
+
+    def mine(n, base):
+        return n == base or re.fullmatch(re.escape(base) + r"\.\d{3}", n) is not None
+
+    coll = bpy.data.collections.get(name)
+    if coll is not None:
         for obj in list(coll.objects):
             bpy.data.objects.remove(obj, do_unlink=True)
         bpy.data.collections.remove(coll)
-    # Loose objects from older versions, before collections existed.
-    for obj in [o for o in bpy.data.objects if o.name.startswith("gwbpy_ring_")]:
-        bpy.data.objects.remove(obj, do_unlink=True)
+    if name == "gwbpy_ring":
+        # Loose objects from older versions, before collections existed.
+        for obj in [o for o in bpy.data.objects
+                    if re.fullmatch(r"gwbpy_ring_\d+_\d+", o.name)]:
+            bpy.data.objects.remove(obj, do_unlink=True)
     for mesh in [m for m in bpy.data.meshes
-                 if m.name.startswith("gwbpy_ring_") and m.users == 0]:
+                 if m.users == 0 and (mine(m.name, name + "_mesh")
+                                      or mine(m.name, name + "_grid_mesh"))]:
         bpy.data.meshes.remove(mesh)
+    for mat in [m for m in bpy.data.materials
+                if m.users == 0 and (mine(m.name, name + "_particle")
+                                     or mine(m.name, name + "_grid"))]:
+        bpy.data.materials.remove(mat)
 
 
 def _find_circular_binary():
@@ -72,7 +88,8 @@ def _find_circular_binary():
     return obj, ""
 
 
-def _make_grid_object(coll, positions0, n_rings, n_particles, thickness):
+def _make_grid_object(coll, positions0, n_rings, n_particles, thickness,
+                      name="gwbpy_ring"):
     """
     Surface of quads between neighboring rings (a single ring becomes one
     n-gon), thickened into lines by a Wireframe modifier. Loose edges would
@@ -89,10 +106,10 @@ def _make_grid_object(coll, positions0, n_rings, n_particles, thickness):
     else:
         faces.append(tuple(range(n_particles)))
 
-    mesh = bpy.data.meshes.new("gwbpy_ring_grid_mesh")
+    mesh = bpy.data.meshes.new(f"{name}_grid_mesh")
     mesh.from_pydata([tuple(float(c) for c in p) for p in positions0], [], faces)
     mesh.update()
-    obj = bpy.data.objects.new("gwbpy_ring_grid", mesh)
+    obj = bpy.data.objects.new(f"{name}_grid", mesh)
     coll.objects.link(obj)
     obj.shape_key_add(name="Basis")
 
@@ -119,8 +136,11 @@ def animate_gw_polarization(h: float = 0.2,
                             show_particles: bool = True,
                             show_grid: bool = False,
                             line_thickness: float = None,
+                            particle_color=(0.4, 0.8, 1.0),
+                            grid_color=(0.2, 0.5, 0.9),
                             link_binary: bool = True,
-                            replace: bool = True):
+                            replace: bool = True,
+                            name: str = "gwbpy_ring"):
     """
     Ring of test particles deformed by a gravitational wave.
 
@@ -148,7 +168,8 @@ def animate_gw_polarization(h: float = 0.2,
     travels. The tube length is a cartoon: a real 10 Hz wave is about
     30,000 km long.
 
-    Everything is created inside one collection named "gwbpy_ring".
+    Everything is created inside one collection named after `name`
+    (default "gwbpy_ring").
 
     Parameters
     ----------
@@ -193,11 +214,22 @@ def animate_gw_polarization(h: float = 0.2,
         heavy.
     line_thickness : float, optional
         Grid line width in Blender units (default 30% of particle_size).
+    particle_color, grid_color : tuple or str
+        Colors, as (r, g, b) numbers from 0 to 1 (as in Blender's color
+        picker) or a hex string such as "#66ccff". Both glow slightly
+        (visible in Material Preview or renders).
     link_binary : bool
         Link to a circular binary in the scene if there is one.
     replace : bool
         Remove the previous gwbpy_ring collection first (the binary is
         untouched).
+    name : str
+        Name of this ring's collection (default "gwbpy_ring"), also the
+        prefix of its objects and materials. To keep several rings at
+        once, for example at different inclinations, give each a
+        different name (and, standalone, a different center).
+        replace=True removes only the collection with this name; with
+        replace=False, reusing an existing name is an error.
     """
     if bpy is None:
         raise RuntimeError("animate_gw_polarization() must be called from inside Blender.")
@@ -211,6 +243,13 @@ def animate_gw_polarization(h: float = 0.2,
         raise ValueError("ring_spacing must be positive.")
     if not (show_particles or show_grid):
         raise ValueError("Nothing to draw: set show_particles or show_grid.")
+
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("name must be a non-empty string.")
+    if not replace and name in bpy.data.collections:
+        raise ValueError(
+            f"A ring called {name!r} already exists. Give this one a different "
+            f"name, or use replace=True to replace it.")
 
     iota = np.radians(inclination_deg)
     n_vec = np.array([np.sin(iota), 0.0, np.cos(iota)])
@@ -330,18 +369,19 @@ def animate_gw_polarization(h: float = 0.2,
               f"the viewport may be slow.")
 
     if replace:
-        _remove_old_rings()
+        _remove_old_rings(name)
 
-    coll = bpy.data.collections.new("gwbpy_ring")
+    coll = bpy.data.collections.new(name)
     scene.collection.children.link(coll)
 
     objs = []
     if show_particles:
-        mesh = _sphere_mesh("gwbpy_ring_mesh", particle_size)
+        mesh = _sphere_mesh(f"{name}_mesh", particle_size)
+        mesh.materials.append(make_material(f"{name}_particle", particle_color, emission=2.0))
         for k in range(len(z_list)):
             row = []
             for j in range(n_particles):
-                obj = bpy.data.objects.new(f"gwbpy_ring_{k}_{j}", mesh)
+                obj = bpy.data.objects.new(f"{name}_{k}_{j}", mesh)
                 coll.objects.link(obj)
                 row.append(obj)
             objs.append(row)
@@ -349,7 +389,8 @@ def animate_gw_polarization(h: float = 0.2,
     grid_obj = None
     if show_grid:
         grid_obj = _make_grid_object(coll, ring_positions(1.0).reshape(-1, 3),
-                                     len(z_list), n_particles, line_thickness)
+                                     len(z_list), n_particles, line_thickness, name=name)
+        grid_obj.data.materials.append(make_material(f"{name}_grid", grid_color, emission=1.0))
 
     scene.frame_start = 1
     if binary is None:
