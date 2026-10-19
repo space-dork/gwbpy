@@ -179,7 +179,7 @@ def _slowdown_text(slowdown: float) -> str:
 
 def _animate_circular(m1, m2, frames, separation_m, period_frames,
                       meters_per_unit, body_scale, show_paths,
-                      radius1_m, radius2_m, style):
+                      radius1_m, radius2_m, style, center):
     """Constant circular orbit (Newtonian, Kepler's third law)."""
     if frames < 2:
         raise ValueError("frames must be at least 2.")
@@ -233,6 +233,8 @@ def _animate_circular(m1, m2, frames, separation_m, period_frames,
         obj["gwbpy_period_frames"] = float(period_frames)
         obj["gwbpy_separation_m"] = float(separation_m)
         obj["gwbpy_meters_per_unit"] = float(meters_per_unit)
+        obj["gwbpy_center"] = [float(center[0]), float(center[1]), float(center[2])]
+    cx, cy, cz = (float(c) for c in center)
 
     bpy.context.scene.frame_start = 1
     bpy.context.scene.frame_end = frames
@@ -249,9 +251,9 @@ def _animate_circular(m1, m2, frames, separation_m, period_frames,
 
     for fv in frame_vals:
         a = 2 * np.pi * (fv - 1.0) / period_frames
-        body1.location = (frac1 * r_units * np.cos(a), frac1 * r_units * np.sin(a), 0)
+        body1.location = (cx + frac1 * r_units * np.cos(a), cy + frac1 * r_units * np.sin(a), cz)
         body1.keyframe_insert(data_path="location", frame=float(fv))
-        body2.location = (-frac2 * r_units * np.cos(a), -frac2 * r_units * np.sin(a), 0)
+        body2.location = (cx - frac2 * r_units * np.cos(a), cy - frac2 * r_units * np.sin(a), cz)
         body2.keyframe_insert(data_path="location", frame=float(fv))
 
     _set_linear_interpolation(body1)
@@ -285,7 +287,8 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
                              max_orbits: float = 300.0,
                              close_merger: bool = True,
                              max_close_frames: float = 30.0,
-                             show_paths: bool = True):
+                             show_paths: bool = True,
+                             center=(0.0, 0.0, 0.0)):
     """
     Animate a compact binary as two spheres.
 
@@ -388,11 +391,18 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
         (inspiral) Longest the schematic closing step may take, in frames.
     show_paths : bool
         Show motion path trails.
+    center : tuple
+        Location of the binary's center of mass, in Blender units (default:
+        the origin). A polarization ring or a PTA scene linked to a circular
+        binary follows it.
     """
     if bpy is None:
         raise RuntimeError("animate_binary_physical() must be called from inside Blender.")
 
     rgba(bh_color)   # validate colors early
+    center = np.array(center, dtype=float)
+    if center.shape != (3,):
+        raise ValueError("center must be three numbers (x, y, z).")
     rgba(ns_color)
     kinds, radius1_m, radius2_m = _prepare_bodies(system, m1, m2, ns_radius_km, inspiral)
     style = dict(kinds=kinds, bh_color=bh_color, ns_color=ns_color,
@@ -407,7 +417,7 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
             separation_m = _separation_for_f_gw(m1, m2, f_lower)
         _animate_circular(m1, m2, int(frames), separation_m, period_frames,
                           meters_per_unit, body_scale, show_paths,
-                          radius1_m, radius2_m, style)
+                          radius1_m, radius2_m, style, center)
         return
 
     from . import physics
@@ -533,9 +543,9 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
     frac2 = m1 / (m1 + m2)
 
     def key(frame_val, r, a):
-        body1.location = (frac1 * r * np.cos(a), frac1 * r * np.sin(a), 0)
+        body1.location = (center[0] + frac1 * r * np.cos(a), center[1] + frac1 * r * np.sin(a), center[2])
         body1.keyframe_insert(data_path="location", frame=float(frame_val))
-        body2.location = (-frac2 * r * np.cos(a), -frac2 * r * np.sin(a), 0)
+        body2.location = (center[0] - frac2 * r * np.cos(a), center[1] - frac2 * r * np.sin(a), center[2])
         body2.keyframe_insert(data_path="location", frame=float(frame_val))
 
     for i in keep:

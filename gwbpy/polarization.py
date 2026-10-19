@@ -200,7 +200,7 @@ def animate_gw_polarization(h: float = 0.2,
     wavelengths : float
         Number of GW wavelengths along the tube (default 2).
     ring_distance : float, optional
-        Linked only: distance of the ring from the origin along the line
+        Linked only: distance of the ring from the binary's center along the line
         of sight (default 3 binary separations).
     center : tuple
         Standalone only: ring center (the first ring's center for a tube).
@@ -277,7 +277,8 @@ def animate_gw_polarization(h: float = 0.2,
             ring_radius = 0.5 * sep_units
         if ring_distance is None:
             ring_distance = 3.0 * sep_units
-        center_vec = ring_distance * n_vec
+        bc = np.array([float(c) for c in binary.get("gwbpy_center", (0.0, 0.0, 0.0))])
+        center_vec = bc + ring_distance * n_vec
         if frames is None:
             frames = scene.frame_end
         phase_rate = 2.0 * np.pi / period_frames      # orbital phase per frame

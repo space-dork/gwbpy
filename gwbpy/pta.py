@@ -7,11 +7,14 @@ at it. The signal travels along the line to the observer, drawn either as
 spikes standing on a thin baseline (like the pulse trains in PTA
 graphics) or as glowing packets.
 
+If a circular binary (animate_binary_physical with inspiral=False) is in
+the scene, its gravitational wave delays and advances the arrival of each
+pulse (see gwbpy.gwwave); the pulsars themselves do not move.
+
 This is a cartoon. Spin periods, light travel times and distances are
 not to scale (real pulsars spin in milliseconds and sit thousands of
-light-years away; here signals cross in tens of frames). The pulses
-leave and arrive at perfectly steady rates: no gravitational wave acts
-on them yet.
+light-years away; here signals cross in tens of frames), and the timing
+shifts are hugely exaggerated.
 """
 
 import re
@@ -25,8 +28,10 @@ except ImportError:
     bpy = None
     Vector = None
 
+from . import gwwave
 from .animate import _set_linear_interpolation
 from .materials import make_material, rgba
+from .polarization import _find_circular_binary
 from .pulsar import animate_pulsar, _uv_sphere_mesh, _cone_mesh
 
 _PALETTE = ["#66ccff", "#ff8866", "#aaff66", "#cc88ff",
@@ -69,7 +74,7 @@ def _euler_pointing(direction):
 
 def _remove_old_pta(name):
     """Remove the PTA collections called `name`, and everything in them."""
-    pat = re.compile(re.escape(name) + r"(_psr\d+|_packets)?")
+    pat = re.compile(re.escape(name) + r"(_psr\d+|_packets|_plot)?")
     colls = [c for c in bpy.data.collections if pat.fullmatch(c.name)]
     for coll in colls:
         for obj in list(coll.objects):
@@ -81,6 +86,105 @@ def _remove_old_pta(name):
         bpy.data.meshes.remove(mesh)
     for mat in [m for m in bpy.data.materials if m.users == 0 and m.name.startswith(prefix)]:
         bpy.data.materials.remove(mat)
+
+
+def _draw_residual_plot(coll, name, pts, ymax_frames, frames, center, right, up,
+                        width, color, curve=None, dot_scale=1.0):
+    """
+    A small timing-residual plot made of geometry: a dark panel, axes, an
+    optional faint curve and one dot per pulse. The horizontal axis is the
+    arrival frame (1 to frames), the vertical axis is the timing delay in
+    frames (+-ymax_frames across the height; up means later). Each dot
+    appears at its arrival frame and stays.
+    """
+    right = np.asarray(right, dtype=float)
+    up = np.asarray(up, dtype=float)
+    if np.linalg.norm(right) < 1e-9 or np.linalg.norm(up) < 1e-9:
+        raise ValueError("plot_right and plot_up must be non-zero directions.")
+    right = right / np.linalg.norm(right)
+    up = up - np.dot(up, right) * right
+    if np.linalg.norm(up) < 1e-9:
+        raise ValueError("plot_right and plot_up must not be parallel.")
+    up = up / np.linalg.norm(up)
+    toward = np.cross(right, up)          # the side that faces the viewer
+    center = np.asarray(center, dtype=float)
+
+    height = 0.35 * width
+    axis_r = 0.006 * width
+    dot_r = 0.022 * width * float(dot_scale)
+    span = max(float(frames) - 1.0, 1.0)
+
+    def point(fr, delay):
+        x = ((fr - 1.0) / span - 0.5) * width
+        y = float(np.clip(delay / ymax_frames, -1.0, 1.0)) * height / 2.0
+        return center + right * x + up * y
+
+    # Dark backing panel, so the plot reads against any background.
+    pad = 0.06 * width
+    corners = [center + right * sx * (width / 2.0 + pad)
+               + up * sy * (height / 2.0 + pad) - toward * 0.02 * width
+               for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    pm = bpy.data.meshes.new(f"{name}_plot_panel_mesh")
+    pm.from_pydata([tuple(float(c) for c in v) for v in corners], [], [(0, 1, 2, 3)])
+    pm.update()
+    pm.materials.append(make_material(f"{name}_plot_panel", "#0b0d14",
+                                      emission=0.0, roughness=1.0))
+    panel = bpy.data.objects.new(f"{name}_plot_panel", pm)
+    coll.objects.link(panel)
+
+    # Axes: the zero line, the vertical axis, and ticks at the top and bottom.
+    axis_mat = make_material(f"{name}_plot_axis", "#e0e0e0", emission=1.0, roughness=1.0)
+    left = center - right * width / 2.0
+    tick_len = 0.03 * width
+    parts = [("zero", left, right, width),
+             ("axis", left - up * height / 2.0, up, height),
+             ("tick_lo", left - right * tick_len / 2.0 - up * height / 2.0, right, tick_len),
+             ("tick_hi", left - right * tick_len / 2.0 + up * height / 2.0, right, tick_len)]
+    for label, start, direction, length in parts:
+        mesh = _tube_mesh(f"{name}_plot_{label}_mesh", length, axis_r)
+        mesh.materials.append(axis_mat)
+        obj = bpy.data.objects.new(f"{name}_plot_{label}", mesh)
+        coll.objects.link(obj)
+        obj.location = tuple(float(c) for c in start)
+        obj.rotation_euler = _euler_pointing(direction)
+
+    # The faint continuous curve (a thin ribbon).
+    if curve is not None and len(curve[0]) > 1:
+        cf, cd = curve
+        rw = 0.003 * width
+        verts = []
+        for fr, dl in zip(cf, cd):
+            pnt = point(float(fr), float(dl)) - toward * 0.005 * width
+            verts.append(tuple(float(c) for c in pnt + up * rw))
+            verts.append(tuple(float(c) for c in pnt - up * rw))
+        faces = [(2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2) for i in range(len(cf) - 1)]
+        cm = bpy.data.meshes.new(f"{name}_plot_curve_mesh")
+        cm.from_pydata(verts, [], faces)
+        cm.update()
+        cm.materials.append(make_material(f"{name}_plot_curve", color,
+                                          emission=0.5, roughness=1.0))
+        cobj = bpy.data.objects.new(f"{name}_plot_curve", cm)
+        coll.objects.link(cobj)
+
+    # One dot per pulse, appearing at its arrival frame.
+    dot_mesh = _uv_sphere_mesh(f"{name}_plot_dot_mesh", dot_r, u=12, v=6)
+    dot_mesh.materials.append(make_material(f"{name}_plot_dot", color,
+                                            emission=5.0, roughness=0.5))
+    n_dots = 0
+    for k, (fa, delay) in enumerate(pts):
+        if fa < 1.0 or fa > frames:
+            continue
+        pos = point(float(fa), float(delay)) + toward * 0.005 * width
+        obj = bpy.data.objects.new(f"{name}_plot_dot_{k}", dot_mesh)
+        coll.objects.link(obj)
+        obj.location = tuple(float(c) for c in pos)
+        obj.scale = (0.0, 0.0, 0.0)
+        obj.keyframe_insert(data_path="scale", frame=float(fa) - 0.5)
+        obj.scale = (1.0, 1.0, 1.0)
+        obj.keyframe_insert(data_path="scale", frame=float(fa))
+        _set_linear_interpolation(obj)
+        n_dots += 1
+    return n_dots
 
 
 def animate_pta(n_pulsars: int = 5,
@@ -105,6 +209,18 @@ def animate_pta(n_pulsars: int = 5,
                 flash_frames: float = 3.0,
                 flash_gain: float = 1.0,
                 pulsar_colors=None,
+                link_binary: bool = True,
+                gw_shift_frames: float = None,
+                plot_pulsar=None,
+                plot_position=None,
+                plot_width: float = None,
+                plot_right=(1.0, 0.0, 0.0),
+                plot_up=(0.0, 0.0, 1.0),
+                plot_color=None,
+                plot_curve: bool = True,
+                plot_dot_scale: float = 1.0,
+                save_residuals=None,
+                shift_mode: str = "in_flight",
                 frames: int = None,
                 max_packets: int = 1500,
                 replace: bool = True,
@@ -118,6 +234,23 @@ def animate_pta(n_pulsars: int = 5,
     disappears into it. Distant pulsars take longer: the speed is set so
     that the farthest pulsar's signals take travel_frames frames.
 
+    Gravitational wave: if a circular binary (animate_binary_physical with
+    inspiral=False) is in the scene, its wave shifts when each signal
+    arrives, so the spacing between successive signals oscillates. The
+    pulsars do not move: the standard formulas (TT gauge) put the effect in
+    the light travel time, which is what a timing array measures. The
+    binary sits at its center (the origin unless center was set) with its orbit axis along +z; the wave
+    travels from there toward the observer, so the observer's position
+    sets the inclination (the observer must not be at the binary's
+    center). The shifts follow the real geometry (each pulsar's response
+    depends on its direction relative to the wave) but are hugely
+    EXAGGERATED: the largest is gw_shift_frames frames, where real timing
+    residuals are tens to hundreds of nanoseconds. The formulas assume the
+    binary is far from the array (a note is printed if it is not), and the
+    light travel time from the binary to the observer is ignored. For the
+    effect to be visible, the GW period (half the binary's orbital period)
+    should span several pulses; the console says how many.
+
     signal_style chooses how a signal looks: "spikes" (default) draws a
     thin line from each pulsar to the observer with spikes traveling along
     it, like the pulse trains in PTA graphics; "packets" draws glowing
@@ -129,10 +262,8 @@ def animate_pta(n_pulsars: int = 5,
 
     NOT TO SCALE: spin periods, light travel times and distances are
     cartoons (real pulsars spin in milliseconds and sit thousands of
-    light-years away). The pulses arrive at perfectly steady rates; no
-    gravitational wave acts on them yet. Everything is created in a
-    collection named after `name`, with one child collection per pulsar
-    and one for the signals.
+    light-years away). Everything is created in a collection named after
+    `name`, with one child collection per pulsar and one for the signals.
 
     Parameters
     ----------
@@ -186,8 +317,53 @@ def animate_pta(n_pulsars: int = 5,
     pulsar_colors : tuple, str or sequence, optional
         One color for all, or a list cycled over the pulsars. Default: a
         palette. Star, beams and signals share a pulsar's color.
+    link_binary : bool
+        Apply the gravitational wave of a circular binary in the scene, if
+        there is one. With False, or with no binary, the pulses are steady.
+    gw_shift_frames : float, optional
+        The largest arrival-time shift shown, in frames (default: a quarter
+        of the median spin period). It is limited to half the shortest
+        travel time, and lowered if pulses would overtake each other.
+    plot_pulsar : int, optional
+        Index (0-based) of a pulsar whose timing residuals are drawn as a
+        plot: one dot per pulse, appearing at its arrival frame, at a
+        height equal to that pulse's delay (up means later). Needs a
+        linked gravitational wave. The vertical scale is in frames and
+        EXAGGERATED; the console prints it.
+    plot_position : tuple, optional
+        Plot center (default: below the observer, 1.4 times the farthest
+        pulsar distance along -z).
+    plot_width : float, optional
+        Plot width (default 0.8 times the farthest pulsar distance); the
+        height is 35% of the width.
+    plot_right, plot_up : tuple
+        Directions of the plot's time axis and vertical axis (default +x
+        and +z, which faces the front view, numpad 1).
+    plot_color : tuple or str, optional
+        Color of the plot's dots and curve (default: the plotted pulsar's
+        color).
+    plot_curve : bool
+        Draw a faint continuous curve of the delay behind the dots (the
+        dots are samples of it).
+    plot_dot_scale : float
+        Multiplies the size of the plot's dots.
+    save_residuals : str, optional
+        Path of a CSV file to write: one row per pulse with the pulsar
+        index, emit frame, arrival frame and delay (in frames, exaggerated;
+        zero is the steady schedule). The same arrays are returned as a
+        dict whether or not a file is written.
+    shift_mode : str
+        "in_flight" (default): pulses leave on the steady spin schedule,
+        in step with the beams, and each takes a slightly different time
+        to arrive, so the spacing changes along the path. "at_pulsar":
+        pulses leave already unevenly spaced and travel at constant speed,
+        so the spacing pattern slides along the line unchanged. Arrival
+        times at the observer are identical in both. Positions in flight
+        are a cartoon either way, and "at_pulsar" lets each pulse leave up
+        to the shift away from the moment its beam points at the observer.
     frames : int, optional
-        Clip length (default 300). Sets the scene's end frame.
+        Clip length. Default: the scene's end frame when linked to a
+        binary, otherwise 300. Sets the scene's end frame.
     max_packets : int
         Refuse to run if the scene would need more signals than this.
     replace : bool
@@ -204,6 +380,10 @@ def animate_pta(n_pulsars: int = 5,
     style = str(signal_style).strip().lower()
     if style not in ("spikes", "packets"):
         raise ValueError("signal_style must be 'spikes' or 'packets'.")
+    mode_s = str(shift_mode).strip().lower().replace("-", "_")
+    if mode_s not in ("in_flight", "at_pulsar"):
+        raise ValueError("shift_mode must be 'in_flight' or 'at_pulsar'.")
+    shift_mode = mode_s
     if show_lines is None:
         show_lines = (style == "spikes")
     if not replace and name in bpy.data.collections:
@@ -266,7 +446,46 @@ def animate_pta(n_pulsars: int = 5,
     travel = dists / speed
 
     scene = bpy.context.scene
-    frames = 300 if frames is None else int(frames)
+
+    # The gravitational wave of a circular binary in the scene, if any.
+    gw_on = False
+    gw_amp = 0.0
+    shift_peak = 0.0
+    binary = None
+    if link_binary:
+        binary, why = _find_circular_binary()
+        if binary is None:
+            print(f"[gwbpy] NOTE: no gravitational wave acts on the pulses ({why}).")
+    if binary is not None:
+        P_orb = float(binary["gwbpy_period_frames"])
+        bc = np.array([float(c) for c in binary.get("gwbpy_center", (0.0, 0.0, 0.0))])
+        w_vec = obs_pos - bc             # the wave travels from the binary to the observer
+        src_dist = float(np.linalg.norm(w_vec))
+        if src_dist < 1e-6:
+            raise ValueError(
+                "A circular binary is in the scene, but the observer "
+                "is at the same place, so the direction of the wave is undefined. "
+                "Move the binary with center=(x, y, z) in animate_binary_physical, for example "
+                "center=(0, 0, -100) for a face-on view from the observer, or use link_binary=False "
+                "for a scene without a gravitational wave.")
+        omega_hat = w_vec / src_dist
+        p_hats = (pos - obs_pos) / dists[:, None]
+        requested = (0.25 * float(np.median(periods)) if gw_shift_frames is None
+                     else float(gw_shift_frames))
+        if requested <= 0:
+            raise ValueError("gw_shift_frames must be positive.")
+        target = min(requested, 0.5 * float(travel.min()))
+        gw_amp, peaks, reduced = gwwave.delay_scale(p_hats, travel, omega_hat, P_orb, target)
+        if gw_amp <= 0.0:
+            print("[gwbpy] WARNING: every pulsar is in a direction the wave does not "
+                  "affect, so there is no timing shift.")
+        else:
+            gw_on = True
+            shift_peak = float(peaks.max())
+
+    if frames is None:
+        frames = int(scene.frame_end) if binary is not None else 300
+    frames = int(frames)
     if frames < 2:
         raise ValueError("frames must be at least 2.")
     scene.frame_start = 1
@@ -290,11 +509,48 @@ def animate_pta(n_pulsars: int = 5,
           f"signals drawn as {style}.")
     print(f"[gwbpy] Signals travel at {speed:.3g} units per frame "
           f"({travel.min():.0f} to {travel.max():.0f} frames to arrive). "
-          f"NOT TO SCALE: spin periods, travel times and distances are cartoons, "
-          f"and no gravitational wave acts on the pulses.")
+          f"NOT TO SCALE: spin periods, travel times and distances are cartoons.")
     if beam_tilt_deg == 0:
         print("[gwbpy] WARNING: beam_tilt_deg = 0 means the beams never sweep, "
               "so no signals will be made.")
+
+    if gw_on:
+        gw_period = P_orb / 2.0
+        ppc = gw_period / periods
+        print(f"[gwbpy] Linked to the circular binary at ({bc[0]:g}, {bc[1]:g}, {bc[2]:g}): the wave travels "
+              f"toward the observer along ({omega_hat[0]:.2f}, {omega_hat[1]:.2f}, "
+              f"{omega_hat[2]:.2f}), inclination {gwwave.inclination_deg(omega_hat):.0f} deg, "
+              f"one GW cycle every {gw_period:g} frames.")
+        print(f"[gwbpy] Pulses per GW cycle: {ppc.min():.1f} to {ppc.max():.1f}. "
+              f"Peak arrival shift per pulsar (frames): "
+              + ", ".join(f"{v:.2f}" for v in peaks) + ".")
+        _tt = np.linspace(0.0, P_orb / 2.0, 721)
+        _dd = gwwave.timing_delay(_tt, p_hats, travel, omega_hat, P_orb, gw_amp)
+        _mod = np.abs(np.gradient(_dd, _tt, axis=1)).max(axis=1)
+        print("[gwbpy] Spacing between successive pulses varies by up to "
+              + ", ".join(f"{100 * v:.0f}%" for v in _mod)
+              + " of the spin period, per pulsar (hard to see below about 20%).")
+        print("[gwbpy] The shifts are hugely EXAGGERATED (real timing residuals are "
+              "tens to hundreds of nanoseconds); their relative sizes follow the "
+              "real geometry. The pulsars themselves do not move.")
+        if float(np.median(ppc)) < 3.0:
+            print(f"[gwbpy] WARNING: fewer than 3 pulses per GW cycle, so the "
+                  f"oscillation will be hard to see. Give the binary a longer "
+                  f"period_frames (for example {int(round(6 * float(np.median(periods)) * 2))}) "
+                  f"or use faster pulsars (smaller period_frames).")
+        if gw_shift_frames is not None and target < float(gw_shift_frames) - 1e-9:
+            print(f"[gwbpy] NOTE: gw_shift_frames was limited to {target:.2f} frames "
+                  f"(half the shortest travel time).")
+        if reduced:
+            print("[gwbpy] NOTE: the shift was lowered so that pulses never overtake "
+                  "each other; use a longer binary period_frames for larger shifts.")
+        if src_dist < 3.0 * float(dists.max()):
+            print(f"[gwbpy] NOTE: the binary is only {src_dist / float(dists.max()):.1f} "
+                  f"array radii away; the formulas assume a distant source (a plane "
+                  f"wave), so move the observer farther from the origin.")
+        if frames < 2.0 * gw_period:
+            print(f"[gwbpy] NOTE: the clip ({frames} frames) is shorter than two GW "
+                  f"cycles ({2 * gw_period:g} frames).")
 
     if replace:
         _remove_old_pta(name)
@@ -322,7 +578,8 @@ def animate_pta(n_pulsars: int = 5,
                        spin_azimuth_deg=float(gammas[i]), phase_deg=float(phases[i]),
                        star_color=cols[i], beam_color=cols[i], glow_strength=3.0,
                        verbose=False, replace=False, name=f"{name}_psr{i}",
-                       _parent=coll, _lead_frames=float(travel[i]) + 1.0, _info=info)
+                       _parent=coll,
+                       _lead_frames=float(travel[i]) + 1.0 + shift_peak, _info=info)
         infos.append(info)
 
     total = sum(len(info["pulse_frames"]) for info in infos)
@@ -335,6 +592,8 @@ def animate_pta(n_pulsars: int = 5,
     pcoll = bpy.data.collections.new(f"{name}_packets")
     coll.children.link(pcoll)
     arrivals = []
+    plot_pts = []
+    residual_rows = []
     for i in range(n):
         u = (obs_pos - pos[i]) / dists[i]
         up = np.array([0.0, 0.0, 1.0]) - u[2] * u      # spikes point "up" in the scene
@@ -377,8 +636,21 @@ def animate_pta(n_pulsars: int = 5,
         start = tuple(float(c) for c in start)
         end = tuple(float(c) for c in end)
 
+        # Arrival frames: steady, or shifted by the gravitational wave.
+        fe_arr = np.array(pf, dtype=float)
+        if gw_on:
+            fa_arr = gwwave.arrival_frames(fe_arr, p_hats[i], float(travel[i]),
+                                           omega_hat, P_orb, gw_amp)
+        else:
+            fa_arr = fe_arr + float(travel[i])
+
         for k, fe in enumerate(pf):
-            fa = fe + float(travel[i])
+            fa = float(fa_arr[k])
+            residual_rows.append((i, float(pf[k]), fa, fa - (float(pf[k]) + float(travel[i]))))
+            if plot_pulsar is not None and i == int(plot_pulsar):
+                plot_pts.append((fa, fa - (float(pf[k]) + float(travel[i]))))
+            if shift_mode == "at_pulsar":
+                fe = fa - float(travel[i])
             obj = bpy.data.objects.new(f"{name}_{tag}_{i}_{k}", mesh_i)
             pcoll.objects.link(obj)
             if rot is not None:
@@ -396,6 +668,47 @@ def animate_pta(n_pulsars: int = 5,
             obj.keyframe_insert(data_path="scale", frame=fa + 0.5)
             _set_linear_interpolation(obj)
             arrivals.append(fa)
+
+    # Optional residual plot for one pulsar.
+    if plot_pulsar is not None:
+        pidx = int(plot_pulsar)
+        if not 0 <= pidx < n:
+            raise ValueError(f"plot_pulsar must be between 0 and {n - 1}.")
+        if not gw_on:
+            print("[gwbpy] NOTE: no residual plot, because no gravitational wave "
+                  "acts on the pulses.")
+        elif not plot_pts:
+            print(f"[gwbpy] NOTE: pulsar {pidx} emits no pulses, so there is "
+                  f"nothing to plot.")
+        else:
+            wdt = float(plot_width) if plot_width is not None else 0.8 * float(dists.max())
+            if plot_position is None:
+                ppos = obs_pos + np.array([0.0, 0.0, -1.4 * float(dists.max())])
+            else:
+                ppos = np.array(plot_position, dtype=float)
+            ymax = 1.25 * max(float(peaks[pidx]), 1e-9)
+            plcoll = bpy.data.collections.new(f"{name}_plot")
+            coll.children.link(plcoll)
+            curve = None
+            if plot_curve:
+                cf = np.linspace(1.0, float(frames), 600)
+                cd = gwwave.timing_delay(cf, p_hats[pidx:pidx + 1], float(travel[pidx]),
+                                         omega_hat, P_orb, gw_amp)[0]
+                curve = (cf, cd)
+            pcol = plot_color if plot_color is not None else cols[pidx]
+            rgba(pcol)
+            n_dots = _draw_residual_plot(plcoll, name, plot_pts, ymax, frames, ppos,
+                                         plot_right, plot_up, wdt, pcol, curve=curve,
+                                         dot_scale=plot_dot_scale)
+            print(f"[gwbpy] Residual plot for pulsar {pidx}: {n_dots} dots, time "
+                  f"axis frames 1 to {frames}, vertical axis +-{ymax:.1f} frames "
+                  f"(this pulsar's peak delay is {float(peaks[pidx]):.2f} frames; "
+                  f"up means later). EXAGGERATED: real residuals are tens to "
+                  f"hundreds of nanoseconds.")
+            if float(peaks[pidx]) < 1e-6:
+                print(f"[gwbpy] NOTE: pulsar {pidx} barely responds to this wave "
+                      f"(its direction is almost along the line to the source), so "
+                      f"its plot is flat. Try another plot_pulsar.")
 
     # Optionally, the observer flashes on each arrival.
     if arrivals and flash_gain != 1.0:
@@ -418,4 +731,21 @@ def animate_pta(n_pulsars: int = 5,
     scene.frame_set(1)
     per = ", ".join(f"{len(info['pulse_frames'])}" for info in infos)
     print(f"[gwbpy] animate_pta complete: {total} {style} (per pulsar: {per}), "
-          f"{frames} frames, collection '{coll.name}'.")
+          f"{frames} frames, collection '{coll.name}'"
+          + (", gravitational wave applied." if gw_on else "."))
+    results = {
+        "pulsar": np.array([r[0] for r in residual_rows], dtype=int),
+        "emit_frame": np.array([r[1] for r in residual_rows]),
+        "arrival_frame": np.array([r[2] for r in residual_rows]),
+        "delay_frames": np.array([r[3] for r in residual_rows]),
+    }
+    if save_residuals is not None:
+        import csv
+        with open(save_residuals, "w", newline="") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(["pulsar", "emit_frame", "arrival_frame", "delay_frames"])
+            for r in residual_rows:
+                writer.writerow([r[0], f"{r[1]:.6f}", f"{r[2]:.6f}", f"{r[3]:.6f}"])
+        print(f"[gwbpy] Saved {len(residual_rows)} pulse timings to {save_residuals} "
+              f"(delays in frames, exaggerated; zero is the steady schedule).")
+    return results
