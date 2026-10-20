@@ -256,6 +256,105 @@ def self_test(verbose=True):
     check("amplitude scaling gives the requested peak shift",
           (not reduced) and abs(peak - 3.0) < 0.02, f"peak {peak:.3f} frames")
 
+
+    # 6. Tracks: interpolation, the continuation before the start, the end.
+    fr = np.array([10.0, 20.0, 30.0])
+    am = np.array([1.0, 2.0, 3.0])
+    ph = np.array([0.0, 1.0, 3.0])
+    trk_zero = make_track(fr, am, ph, "zero")
+    trk_hold = make_track(fr, am, ph, "hold")
+    a_mid, p_mid = track_at(trk_zero, [15.0, 25.0])
+    a_bef, p_bef = track_at(trk_zero, [0.0])
+    a_aft_zero, _ = track_at(trk_zero, [40.0])
+    a_aft_hold, p_aft = track_at(trk_hold, [40.0])
+    ok = (np.allclose(a_mid, [1.5, 2.5]) and np.allclose(p_mid, [0.5, 2.0])
+          and np.allclose(a_bef, [1.0]) and np.allclose(p_bef, [-1.0])
+          and np.allclose(a_aft_zero, [0.0]) and np.allclose(a_aft_hold, [3.0])
+          and np.allclose(p_aft, [5.0]))
+    check("a strain track interpolates, continues at its first rate before the start, and ends or holds", ok)
+
+    # 7. A steady track reproduces the circular-binary strain formulas.
+    period = 160.0
+    t_grid = np.linspace(1.0, 400.0, 801)
+    steady = make_track([1.0, 400.0], [1.0, 1.0], [0.0, 2.0 * np.pi * 399.0 / period], "hold")
+    maxdiff = 0.0
+    for _ in range(10):
+        w = _unit(rng.normal(size=3))
+        hp_a, hx_a = strain_track(t_grid, w, steady, 0.7)
+        hp_b, hx_b = strain(t_grid, w, period, 0.7, 1.0)
+        maxdiff = max(maxdiff, float(np.max(np.abs(hp_a - hp_b))),
+                      float(np.max(np.abs(hx_a - hx_b))))
+    check("a steady track reproduces the circular-binary strain formulas",
+          maxdiff < 1e-9, f"largest difference {maxdiff:.1e}")
+
+    # 8. Face-on: equal plus and cross amplitudes. Edge-on: only plus, at half.
+    t_fine = np.linspace(1.0, 200.0, 4000)
+    hp_f, hx_f = strain_track(t_fine, [0.0, 0.0, 1.0], steady, 1.0)
+    hp_e, hx_e = strain_track(t_fine, [1.0, 0.0, 0.0], steady, 1.0)
+    ok = (abs(np.abs(hp_f).max() - 1.0) < 1e-3 and abs(np.abs(hx_f).max() - 1.0) < 1e-3
+          and np.abs(hx_e).max() < 1e-12 and abs(np.abs(hp_e).max() - 0.5) < 1e-3)
+    check("face-on strain has equal plus and cross amplitudes; edge-on is plus only, at half", ok)
+
     if verbose:
         print(f"{sum(results)} of {len(results)} checks passed.")
     return all(results)
+
+
+
+def make_track(frames, amp, phase, end="zero"):
+    """
+    A strain track: amplitude and orbital-equivalent phase of a source against
+    the frame number. The phase is half the GW phase, so a steady circular
+    binary has phase 2 pi (t - t0) / P. `end` says what happens after the
+    last sample: "zero" (the wave stops, as after a ringdown) or "hold"
+    (the amplitude stays at its last value, as for a steady source).
+    """
+    f = np.asarray(frames, dtype=float)
+    a = np.asarray(amp, dtype=float)
+    p = np.asarray(phase, dtype=float)
+    if f.ndim != 1 or len(f) < 2 or a.shape != f.shape or p.shape != f.shape:
+        raise ValueError("frames, amp and phase must be 1-D arrays of the same "
+                         "length, at least 2.")
+    if np.any(np.diff(f) <= 0):
+        raise ValueError("frames must be strictly increasing.")
+    if end not in ("zero", "hold"):
+        raise ValueError("end must be 'zero' or 'hold'.")
+    return {"frame": f, "amp": a, "phase": p, "end": end}
+
+
+def track_at(track, t):
+    """
+    Amplitude and phase of a track at frame(s) t. Before the first sample the
+    amplitude stays at its first value and the phase continues at its first
+    rate (the wave was already there); after the last sample the phase
+    continues at its last rate and the amplitude follows the track's `end`.
+    """
+    t = np.atleast_1d(np.asarray(t, dtype=float))
+    f, a, p = track["frame"], track["amp"], track["phase"]
+    amp = np.interp(t, f, a)
+    phase = np.interp(t, f, p)
+    w0 = (p[1] - p[0]) / (f[1] - f[0])
+    w1 = (p[-1] - p[-2]) / (f[-1] - f[-2])
+    before = t < f[0]
+    after = t > f[-1]
+    phase[before] = p[0] + w0 * (t[before] - f[0])
+    phase[after] = p[-1] + w1 * (t[after] - f[-1])
+    amp[before] = a[0]
+    amp[after] = a[-1] if track["end"] == "hold" else 0.0
+    return amp, phase
+
+
+def strain_track(t, omega_hat, track, amplitude=1.0):
+    """
+    h_plus and h_cross at the observer for a source described by a track,
+    with the same polarization geometry and sign convention as strain():
+        h_plus  = -A (1 + cos^2 iota)/2 cos(2 (Phi - phi_N))
+        h_cross = -A  cos iota          sin(2 (Phi - phi_N))
+    where A and Phi come from the track. This is exact for the (2,2) and
+    (2,-2) modes of a non-precessing source; other modes are not included.
+    """
+    _, _, _, cos_i, phi_n = wave_basis(omega_hat)
+    a, ph = track_at(track, t)
+    psi = 2.0 * (ph - phi_n)
+    return (-amplitude * a * (1.0 + cos_i ** 2) / 2.0 * np.cos(psi),
+            -amplitude * a * cos_i * np.sin(psi))

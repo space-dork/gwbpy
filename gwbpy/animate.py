@@ -235,6 +235,10 @@ def _animate_circular(m1, m2, frames, separation_m, period_frames,
         obj["gwbpy_meters_per_unit"] = float(meters_per_unit)
         obj["gwbpy_center"] = [float(center[0]), float(center[1]), float(center[2])]
     cx, cy, cz = (float(c) for c in center)
+    body1["gwbpy_mass"] = float(m1)
+    body2["gwbpy_mass"] = float(m2)
+    body1["gwbpy_kind"] = style["kinds"][0]
+    body2["gwbpy_kind"] = style["kinds"][1]
 
     bpy.context.scene.frame_start = 1
     bpy.context.scene.frame_end = frames
@@ -534,6 +538,28 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
 
     body1 = _make_sphere("gwbpy_body1", size1 * body_scale)
     body2 = _make_sphere("gwbpy_body2", size2 * body_scale)
+
+    # Record the binary on the objects, so that the polarization ring and the
+    # spacetime sheet can follow it: masses, kinds, and the (2,2) strain
+    # (amplitude and orbital-equivalent phase) against the frame number.
+    for obj, mass, kind in ((body1, m1, kinds[0]), (body2, m2, kinds[1])):
+        obj["gwbpy_mode"] = "inspiral"
+        obj["gwbpy_mass"] = float(mass)
+        obj["gwbpy_kind"] = kind
+        obj["gwbpy_meters_per_unit"] = float(meters_per_unit)
+        obj["gwbpy_center"] = [float(center[0]), float(center[1]), float(center[2])]
+        obj["gwbpy_merge_frame"] = float(merge_frame)
+    if "h_times" in data:
+        _scale = (merge_frame - 1) / (t1 - t0)
+        hf = 1.0 + (np.asarray(data["h_times"], dtype=float) - t0) * _scale
+        peak_frame = 1.0 + (float(data["h_peak_time"]) - t0) * _scale
+        for obj in (body1, body2):
+            obj["gwbpy_h_frame"] = [float(v) for v in hf]
+            obj["gwbpy_h_amp"] = [float(v) for v in np.asarray(data["h_amp"], dtype=float)]
+            obj["gwbpy_h_phase"] = [float(v) for v in np.asarray(data["h_phase"], dtype=float)]
+            obj["gwbpy_peak_frame"] = float(peak_frame)
+        print(f"[gwbpy] Stored the (2,2) strain on the binary: {len(hf)} samples, "
+              f"frames {hf[0]:.1f} to {hf[-1]:.1f}, peak at frame {peak_frame:.1f}.")
     _style_body(body1, kinds[0], style)
     _style_body(body2, kinds[1], style)
     bpy.context.scene.frame_start = 1
