@@ -53,7 +53,8 @@ _VIEW_DIRS = {
 _VIEW_ALIASES = {"side": "right", "persp": "iso", "perspective": "iso",
                  "isometric": "iso", "default": "iso"}
 _TARGET_PREFIXES = {"pta": "gwbpy_pta", "ring": "gwbpy_ring", "rings": "gwbpy_ring",
-                    "pulsar": "gwbpy_pulsar", "pulsars": "gwbpy_pulsar"}
+                    "pulsar": "gwbpy_pulsar", "pulsars": "gwbpy_pulsar",
+                    "spacetime": "gwbpy_spacetime", "sheet": "gwbpy_spacetime"}
 
 
 # --- Pure helpers (no Blender needed) ---------------------------------------
