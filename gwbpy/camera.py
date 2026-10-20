@@ -312,7 +312,16 @@ def _bounds(objs, scene, samples, cache):
     return center, float(np.max(np.linalg.norm(pts - center, axis=1)))
 
 
-def _compute_pose(target, view, margin, cam_data, scene, samples, radius, cache):
+def _compute_pose(target, view, margin, cam_data, scene, samples, radius, cache, sheet=None):
+    pose = _compute_pose_base(target, view, margin, cam_data, scene, samples, radius, cache)
+    if sheet is not None:
+        direction = _view_direction(view)
+        _sheet_limit(pose, [direction], cam_data, scene, sheet, _label(target))
+        pose["position"] = pose["center"] + direction * pose["dist"]
+    return pose
+
+
+def _compute_pose_base(target, view, margin, cam_data, scene, samples, radius, cache):
     kind, data = _resolve(target)
     if kind == "point":
         center = np.asarray(data, dtype=float)
@@ -449,6 +458,185 @@ def _set_interp(idblock, mode):
 
 # --- Public functions ---------------------------------------------------------
 
+SHEET_INSET = 0.96        # the camera frame may use this fraction of a sheet's half-size
+SHEET_MIN_SCALE = 0.3     # never zoom in more than 1 / 0.3 = 3.3 times to hide a sheet's edge
+
+
+def _cam_basis(direction):
+    """(forward, right, up) of a camera placed `direction` away from its target and
+    looking at it, with its up direction as close to +z as possible (as Track To does)."""
+    d = np.asarray(direction, dtype=float)
+    d = d / np.linalg.norm(d)
+    f = -d
+    right = np.cross(f, np.array([0.0, 0.0, 1.0]))
+    n = np.linalg.norm(right)
+    right = np.array([1.0, 0.0, 0.0]) if n < 1e-9 else right / n
+    return f, right, np.cross(right, f)
+
+
+def sheet_footprint(center, direction, dist, extent, ortho, z_plane):
+    """
+    Where the four corners of the camera frame meet the plane z = z_plane, for a
+    camera at center + dist * direction looking at `center`. `extent` is (tan of
+    the half field of view in x, in y) for a perspective camera, or (half-width,
+    half-height) for an orthographic one. Returns an array (4, 3); a corner whose
+    ray never meets the plane (it looks past the horizon) is NaN.
+    """
+    c = np.asarray(center, dtype=float)
+    d = np.asarray(direction, dtype=float)
+    d = d / np.linalg.norm(d)
+    f, right, up = _cam_basis(d)
+    cam = c + d * float(dist)
+    pts = np.full((4, 3), np.nan)
+    k = 0
+    for sx in (-1.0, 1.0):
+        for sy in (-1.0, 1.0):
+            if ortho:
+                o = cam + sx * extent[0] * right + sy * extent[1] * up
+                r = f
+            else:
+                o = cam
+                r = f + sx * extent[0] * right + sy * extent[1] * up
+            if abs(r[2]) > 1e-12:
+                t = (float(z_plane) - o[2]) / r[2]
+                if t > 0.0:
+                    pts[k] = o + t * r
+            k += 1
+    return pts
+
+
+def _footprint_fill(pts, rect_center, rect_half):
+    """How much of a rectangular sheet's half-size the footprint uses (1 = reaches
+    the edge); None if a corner misses the plane."""
+    if np.any(np.isnan(pts)):
+        return None
+    u = np.maximum(np.abs(pts[:, 0] - rect_center[0]) / rect_half[0],
+                   np.abs(pts[:, 1] - rect_center[1]) / rect_half[1])
+    return float(np.max(u))
+
+
+def largest_scale_inside(center, direction, dist, extent, ortho, z_plane,
+                         rect_center, rect_half, inset=SHEET_INSET, s_min=SHEET_MIN_SCALE):
+    """
+    The largest scale s in [s_min, 1] that keeps the camera frame's footprint inside
+    a rectangular sheet (using `inset` of its half-size). s multiplies the camera
+    distance (perspective) or the frame size (orthographic). Returns (s, status):
+    "ok" (already inside, s = 1), "zoomed" (0 < s < 1), "limit" (even s_min is not
+    enough, s = s_min) or "horizon" (a corner looks past the plane's horizon, which
+    no zoom can fix, s = 1).
+    """
+    def fill(sc):
+        if ortho:
+            p = sheet_footprint(center, direction, dist, (extent[0] * sc, extent[1] * sc), True, z_plane)
+        else:
+            p = sheet_footprint(center, direction, dist * sc, extent, False, z_plane)
+        return _footprint_fill(p, rect_center, rect_half)
+
+    f1 = fill(1.0)
+    if f1 is None:
+        return 1.0, "horizon"
+    if f1 <= inset:
+        return 1.0, "ok"
+    f0 = fill(s_min)
+    if f0 is None or f0 > inset:
+        return s_min, "limit"
+    lo, hi = s_min, 1.0
+    for _ in range(50):
+        mid = 0.5 * (lo + hi)
+        fm = fill(mid)
+        if fm is not None and fm <= inset:
+            lo = mid
+        else:
+            hi = mid
+    return lo, "zoomed"
+
+
+def _ortho_half_extent(scale, cam_data, scene):
+    rx, ry, fit, _ = _fit_axis(cam_data, scene)
+    if fit == 'HORIZONTAL':
+        w, h = scale, scale * ry / rx
+    else:
+        w, h = scale * rx / ry, scale
+    return (w / 2.0, h / 2.0)
+
+
+def _sheet_info(hide_edges):
+    """The outline of a spacetime sheet in the scene: a dict with its center (x, y),
+    half-sizes and height, or None (after a note) if there is none."""
+    if not hide_edges:
+        return None
+    obj = None
+    if hide_edges is True:
+        obj = bpy.data.objects.get("gwbpy_spacetime_sheet")
+        if obj is None:
+            found = [o for o in bpy.data.objects
+                     if o.type == 'MESH' and o.name.startswith("gwbpy") and o.name.endswith("_sheet")]
+            if len(found) == 1:
+                obj = found[0]
+            elif found:
+                print("[gwbpy] NOTE: hide_edges=True found several sheets (" +
+                      ", ".join(o.name for o in found) + "); pass the name of one, for "
+                      "example hide_edges=\"" + found[0].name[:-6] + "\".")
+                return None
+    else:
+        key = str(hide_edges)
+        obj = bpy.data.objects.get(key + "_sheet") or bpy.data.objects.get(key)
+    if obj is None or obj.type != 'MESH' or len(obj.data.vertices) == 0:
+        print("[gwbpy] NOTE: hide_edges found no spacetime sheet in this file, so the camera "
+              "is framed as usual. Make one with animate_spacetime() first.")
+        return None
+    n = len(obj.data.vertices)
+    co = np.empty(n * 3, dtype=np.float32)
+    obj.data.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3).astype(float)
+    mw = obj.matrix_world
+    lo = mw @ Vector(tuple(float(v) for v in co.min(axis=0)))
+    hi = mw @ Vector(tuple(float(v) for v in co.max(axis=0)))
+    half = (abs(hi.x - lo.x) / 2.0, abs(hi.y - lo.y) / 2.0)
+    if half[0] <= 0.0 or half[1] <= 0.0:
+        print(f"[gwbpy] NOTE: the sheet '{obj.name}' has no size, so hide_edges is ignored.")
+        return None
+    return {"center": ((hi.x + lo.x) / 2.0, (hi.y + lo.y) / 2.0), "half": half,
+            "z": float((hi.z + lo.z) / 2.0), "name": obj.name}
+
+
+def _sheet_limit(pose, directions, cam_data, scene, sheet, label=""):
+    """Zoom in (never out) just enough that the camera frame stays inside the sheet,
+    for every view direction given. Changes the pose in place and says what it did."""
+    ortho = cam_data.type == 'ORTHO'
+    if ortho:
+        extent = _ortho_half_extent(pose["ortho_scale"], cam_data, scene)
+    else:
+        ha, hb = _half_angles(cam_data, scene)
+        extent = (math.tan(ha), math.tan(hb))
+    results = [largest_scale_inside(pose["center"], d, pose["dist"], extent, ortho,
+                                    sheet["z"], sheet["center"], sheet["half"])
+               for d in directions]
+    s = min(r[0] for r in results)
+    states = {r[1] for r in results}
+    if s < 1.0:
+        if ortho:
+            pose["ortho_scale"] = float(pose["ortho_scale"]) * s
+        else:
+            pose["dist"] = float(pose["dist"]) * s
+    tag = f"[gwbpy] hide_edges ({label}): " if label else "[gwbpy] hide_edges: "
+    if "horizon" in states:
+        print(tag + "from this view the top of the frame looks past the horizon of the sheet's "
+              "plane, so zooming in cannot hide the far edge. Use a steeper view (view='iso' "
+              "or 'top', or a higher elevation_deg for camera_orbit), a longer lens "
+              "(lens=85), or a bigger sheet.")
+    if "limit" in states:
+        print(tag + f"the target is too close to the sheet's edge to hide it without zooming "
+              f"in more than {1.0 / SHEET_MIN_SCALE:.1f}x; zoomed in {1.0 / s:.1f}x (the limit) "
+              f"and the edge may still show. Enlarge the sheet (size=...) or move sheet_center.")
+    elif s < 1.0:
+        print(tag + f"zoomed in {1.0 / s:.2f}x so that the frame stays inside the sheet "
+              f"'{sheet['name']}'. A target that fills the frame is cropped by this.")
+    elif "ok" in states and "horizon" not in states:
+        print(tag + f"the frame already stays inside the sheet '{sheet['name']}'.")
+    return s
+
+
 def camera_targets(verbose=True):
     """
     List the names that can be used as camera targets in this file: "all",
@@ -472,7 +660,8 @@ def camera_targets(verbose=True):
 
 
 def frame_scene(target="all", view="iso", margin=1.15, ortho=False, lens=None,
-                camera=None, radius=None, samples=24, keep_keyframes=False):
+                camera=None, radius=None, samples=24, keep_keyframes=False,
+                hide_edges=False):
     """
     Place the camera so that a target fills the view, from a preset angle.
 
@@ -511,6 +700,16 @@ def frame_scene(target="all", view="iso", margin=1.15, ortho=False, lens=None,
     keep_keyframes : bool
         Keep existing keyframes on the camera. They will override the new
         position, so the default is to remove them.
+    hide_edges : bool or str
+        Zoom in, if needed, so that the camera frame stays inside a spacetime
+        sheet (made with animate_spacetime), which gives the impression that the
+        sheet goes on forever. True uses the sheet named "gwbpy_spacetime" (or the
+        only sheet in the file); a string is the name you gave the sheet. It never
+        zooms out, stops at 3.3 times closer than the normal framing, and keeps 4%
+        in from the sheet's edge. It works from the flat outline of the sheet
+        (ripples and dents are ignored). If the view looks toward or past the
+        sheet's horizon, or the target is near its edge, it says so instead of
+        failing, and the edge may still show.
 
     Returns the camera object.
     """
@@ -518,7 +717,8 @@ def frame_scene(target="all", view="iso", margin=1.15, ortho=False, lens=None,
     _check_margin(margin)
     scene = bpy.context.scene
     cam_obj, tgt = _get_rig(scene, camera, ortho, lens, keep_keyframes)
-    pose = _compute_pose(target, view, margin, cam_obj.data, scene, samples, radius, {})
+    sheet = _sheet_info(hide_edges)
+    pose = _compute_pose(target, view, margin, cam_obj.data, scene, samples, radius, {}, sheet)
     _set_clip(cam_obj.data, [pose])
     _apply(cam_obj, tgt, pose)
     bpy.context.view_layer.update()
@@ -535,7 +735,7 @@ def frame_scene(target="all", view="iso", margin=1.15, ortho=False, lens=None,
 
 def camera_tour(stops, view="iso", hold=60.0, transition=40.0, start=None,
                 margin=1.2, ortho=False, lens=None, camera=None, radius=None,
-                samples=24, ease=True):
+                samples=24, ease=True, hide_edges=False):
     """
     Keyframe the camera to fly between targets, holding on each one.
 
@@ -571,6 +771,16 @@ def camera_tour(stops, view="iso", hold=60.0, transition=40.0, start=None,
         As in frame_scene().
     ease : bool
         Smooth starts and stops (default). False gives constant speed.
+    hide_edges : bool or str
+        Zoom in, if needed, so that the camera frame stays inside a spacetime
+        sheet (made with animate_spacetime), which gives the impression that the
+        sheet goes on forever. True uses the sheet named "gwbpy_spacetime" (or the
+        only sheet in the file); a string is the name you gave the sheet. It never
+        zooms out, stops at 3.3 times closer than the normal framing, and keeps 4%
+        in from the sheet's edge. It works from the flat outline of the sheet
+        (ripples and dents are ignored). If the view looks toward or past the
+        sheet's horizon, or the target is near its edge, it says so instead of
+        failing, and the edge may still show.
 
     Returns the camera object.
     """
@@ -584,7 +794,8 @@ def camera_tour(stops, view="iso", hold=60.0, transition=40.0, start=None,
                           scene.frame_start if start is None else start)
     cam_obj, tgt = _get_rig(scene, camera, ortho, lens, keep_keyframes=False)
     cache = {}
-    poses = [_compute_pose(t, v, margin, cam_obj.data, scene, samples, radius, cache)
+    sheet = _sheet_info(hide_edges)
+    poses = [_compute_pose(t, v, margin, cam_obj.data, scene, samples, radius, cache, sheet)
              for t, _, v in parsed]
     _set_clip(cam_obj.data, poses)
 
@@ -623,7 +834,7 @@ def camera_tour(stops, view="iso", hold=60.0, transition=40.0, start=None,
 
 def camera_orbit(target="all", turns=1.0, elevation_deg=25.0, start=None, end=None,
                  start_azimuth_deg=-90.0, margin=1.2, ortho=False, lens=None,
-                 camera=None, radius=None, samples=24):
+                 camera=None, radius=None, samples=24, hide_edges=False):
     """
     Keyframe a slow turntable move: the camera circles the target at a
     constant distance and height, always looking at its center.
@@ -642,6 +853,16 @@ def camera_orbit(target="all", turns=1.0, elevation_deg=25.0, start=None, end=No
     start_azimuth_deg : float
         Where the circle starts, measured from +x seen from above (default
         -90: in front of the target, like the front view).
+    hide_edges : bool or str
+        Zoom in, if needed, so that the camera frame stays inside a spacetime
+        sheet (made with animate_spacetime), which gives the impression that the
+        sheet goes on forever. True uses the sheet named "gwbpy_spacetime" (or the
+        only sheet in the file); a string is the name you gave the sheet. It never
+        zooms out, stops at 3.3 times closer than the normal framing, and keeps 4%
+        in from the sheet's edge. It works from the flat outline of the sheet
+        (ripples and dents are ignored). If the view looks toward or past the
+        sheet's horizon, or the target is near its edge, it says so instead of
+        failing, and the edge may still show.
     margin, ortho, lens, camera, radius, samples :
         As in frame_scene().
 
@@ -662,6 +883,12 @@ def camera_orbit(target="all", turns=1.0, elevation_deg=25.0, start=None, end=No
     cam_obj, tgt = _get_rig(scene, camera, ortho, lens, keep_keyframes=False)
     pose = _compute_pose(target, (1.0, 0.0, 0.0), margin, cam_obj.data, scene,
                          samples, radius, {})
+    sheet = _sheet_info(hide_edges)
+    if sheet is not None:
+        _el = math.radians(elevation_deg)
+        _dirs = [(math.cos(_el) * math.cos(a), math.cos(_el) * math.sin(a), math.sin(_el))
+                 for a in np.linspace(0.0, 2.0 * math.pi, 24, endpoint=False)]
+        _sheet_limit(pose, _dirs, cam_obj.data, scene, sheet, _label(target))
     _set_clip(cam_obj.data, [pose])
 
     n = int(max(72 * abs(turns), 8)) + 1
@@ -791,6 +1018,84 @@ def self_test(verbose=True):
     s2 = _ortho_scale(10.0, cam, port)
     ok = abs(s1 * 1080 / 1920 - 10.0) < 1e-9 and abs(s2 * 1080 / 1920 - 10.0) < 1e-9
     check("orthographic scale fits the smaller image dimension", ok)
+
+    # 7. Where the corners of the camera frame meet a sheet's plane.
+    hxa, hya = _half_angles(cam, land)
+    ext = (math.tan(hxa), math.tan(hya))
+    c0 = np.array([1.0, 2.0, 0.0])
+    pts_p = sheet_footprint(c0, (0.0, 0.0, 1.0), 10.0, ext, False, 0.0)
+    pts_o = sheet_footprint(c0, (0.0, 0.0, 1.0), 10.0, (3.0, 2.0), True, 0.0)
+    ok = (np.allclose(np.abs(pts_p[:, 0] - 1.0), 10.0 * ext[0])
+          and np.allclose(np.abs(pts_p[:, 1] - 2.0), 10.0 * ext[1])
+          and np.allclose(np.abs(pts_o[:, 0] - 1.0), 3.0)
+          and np.allclose(np.abs(pts_o[:, 1] - 2.0), 2.0)
+          and np.allclose(pts_p[:, 2], 0.0) and np.allclose(pts_o[:, 2], 0.0))
+    low = sheet_footprint(c0, (math.cos(math.radians(5.0)), 0.0, math.sin(math.radians(5.0))),
+                          50.0, ext, False, 0.0)
+    ok = ok and bool(np.any(np.isnan(low)))
+    check("the frame's corners meet a sheet's plane where the geometry says (straight down, "
+          "perspective and orthographic), and a low view that looks past the horizon is detected", ok)
+
+    # 8. For a target on the plane, the footprint scales with the distance (or the frame size).
+    ok = True
+    for _ in range(12):
+        el = math.radians(rng.uniform(40.0, 85.0))
+        az = rng.uniform(-math.pi, math.pi)
+        dr = (math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el))
+        base_p = sheet_footprint(c0, dr, 40.0, ext, False, 0.0)
+        base_o = sheet_footprint(c0, dr, 40.0, (6.0, 4.0), True, 0.0)
+        for sc in (0.3, 0.55, 0.8):
+            sp = sheet_footprint(c0, dr, 40.0 * sc, ext, False, 0.0)
+            so = sheet_footprint(c0, dr, 40.0, (6.0 * sc, 4.0 * sc), True, 0.0)
+            ok = (ok and np.allclose(sp - c0, sc * (base_p - c0), atol=1e-9)
+                  and np.allclose(so - c0, sc * (base_o - c0), atol=1e-9))
+    check("the footprint scales exactly with the camera distance (perspective) or the frame "
+          "size (orthographic) about a target on the sheet", ok)
+
+    # 9. The zoom that keeps the frame inside the sheet.
+    rc, rh = (0.0, 0.0), (30.0, 12.0)
+    counts = {"ok": 0, "zoomed": 0, "limit": 0, "horizon": 0}
+    ok = True
+    for _ in range(40):
+        el = math.radians(rng.uniform(35.0, 80.0))
+        az = rng.uniform(-math.pi, math.pi)
+        dr = (math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el))
+        cen = np.array([rng.uniform(-6.0, 6.0), rng.uniform(-3.0, 3.0), 0.0])
+        dist = rng.uniform(20.0, 80.0)
+        for ortho, extent in ((False, ext), (True, (dist * ext[0], dist * ext[1]))):
+            s_, st = largest_scale_inside(cen, dr, dist, extent, ortho, 0.0, rc, rh)
+            counts[st] += 1
+
+            def fill_at(sc):
+                if ortho:
+                    p = sheet_footprint(cen, dr, dist, (extent[0] * sc, extent[1] * sc), True, 0.0)
+                else:
+                    p = sheet_footprint(cen, dr, dist * sc, extent, False, 0.0)
+                return _footprint_fill(p, rc, rh)
+
+            fs = fill_at(s_)
+            if st == "ok":
+                ok = ok and s_ == 1.0 and fs <= SHEET_INSET + 1e-12
+            elif st == "zoomed":
+                ok = (ok and SHEET_MIN_SCALE <= s_ < 1.0 and abs(fs - SHEET_INSET) < 1e-6
+                      and fill_at(min(1.0, s_ * 1.02)) > SHEET_INSET)
+            elif st == "limit":
+                ok = ok and s_ == SHEET_MIN_SCALE and fs > SHEET_INSET
+            else:
+                ok = False
+    base_dir = (1.0, -1.2, 0.9)
+    s1_, st1 = largest_scale_inside(np.zeros(3), base_dir, 5.0, ext, False, 0.0, rc, rh)
+    s2_, st2 = largest_scale_inside(np.array([29.5, 0.0, 0.0]), base_dir, 200.0, ext, False,
+                                    0.0, rc, rh)
+    low_dir = (math.cos(math.radians(5.0)), 0.0, math.sin(math.radians(5.0)))
+    s3_, st3 = largest_scale_inside(np.zeros(3), low_dir, 50.0, ext, False, 0.0, rc, rh)
+    ok = (ok and counts["zoomed"] >= 5 and st1 == "ok" and s1_ == 1.0
+          and st2 == "limit" and abs(s2_ - SHEET_MIN_SCALE) < 1e-12
+          and st3 == "horizon" and s3_ == 1.0)
+    check("the zoom that hides the edge puts the footprint exactly at the sheet's limit, and the "
+          "four outcomes (ok, zoomed, limit, horizon) occur when they should", ok,
+          f"{counts['zoomed']} zoomed, {counts['ok']} ok, {counts['limit']} limit out of "
+          f"{sum(counts.values())} random cases")
 
     if verbose:
         print(f"{sum(results)} of {len(results)} checks passed.")
