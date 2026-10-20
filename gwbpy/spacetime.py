@@ -2,8 +2,8 @@
 gwbpy.spacetime
 
 A rubber-sheet picture of a circular or inspiralling binary: a flat grid
-sheet in the orbital plane with a dent under each body and ripples
-spreading out from the binary.
+sheet in the orbital plane with a dent under each body (and optionally
+under other masses) and ripples spreading out from the binary.
 
 What is physics and what is picture:
 
@@ -15,7 +15,9 @@ What is physics and what is picture:
   plane (for an in-plane direction cos(iota) = 0, so there is no cross
   polarization). It gives a two-armed spiral, the chirp, and a 1/rho
   falloff. Its height is NOT a physical displacement, and it is hugely
-  exaggerated. The wave speed c is a visual choice.
+  exaggerated. The wave speed c is a visual choice. The pattern is faded
+  out inside the orbit, because the formula describes radiation, which
+  has no meaning there.
 - The dents are the rubber-sheet analogy and are not spacetime curvature.
 
 The pure-numpy functions at the top can be tested outside Blender
@@ -31,6 +33,7 @@ except ImportError:
 
 from . import gwwave
 from .animate import _set_linear_interpolation
+from .camera import _is_number, _is_point
 from .materials import make_material, rgba
 
 CELLS_PER_WAVELENGTH = 7.0   # the automatic wave speed gives the shortest ripples this many cells
@@ -38,6 +41,7 @@ TAPER_K0 = 1.0               # radians per cell below which ripples are fully sh
 TAPER_K1 = 1.8               # radians per cell above which they have faded out (Nyquist is pi)
 EDGE_FADE = 0.25             # fraction of the half-width over which ripples fade at the edge
 MIN_CELLS_PER_DENT = 2.5     # a dent is never narrower than this many cells
+INNER_FADE_CELLS = 2.0       # the inner fade is at least this many cells wide
 
 
 def _smoothstep(x):
@@ -63,7 +67,7 @@ def ripple_field(rho, phi, t, track, speed, core_radius):
     """
     The dimensionless ripple pattern at distance rho and azimuth phi from the
     binary, at frame t, for a strain track (see gwwave.make_track), before
-    the height scale, the taper and the edge fade are applied. Also returns
+    the height scale, the taper and the fades are applied. Also returns
     the local wavenumber (radians per unit length). The wave travels outward
     at `speed` (units per frame), so the field is the source's strain at the
     retarded time t - rho / speed.
@@ -88,10 +92,20 @@ def taper(k, cell):
 
 
 def edge_fade(x, y, cx, cy, half):
-    """1 inside, fading to 0 at the edge of a square sheet of half-width `half`."""
-    u = np.maximum(np.abs(np.asarray(x, dtype=float) - cx),
-                   np.abs(np.asarray(y, dtype=float) - cy)) / half
+    """1 inside, fading to 0 at the edge of a rectangular sheet centered at
+    (cx, cy). `half` is the half-width, or (half_x, half_y)."""
+    if np.isscalar(half):
+        hx = hy = float(half)
+    else:
+        hx, hy = float(half[0]), float(half[1])
+    u = np.maximum(np.abs(np.asarray(x, dtype=float) - cx) / hx,
+                   np.abs(np.asarray(y, dtype=float) - cy) / hy)
     return 1.0 - _smoothstep((u - (1.0 - EDGE_FADE)) / EDGE_FADE)
+
+
+def inner_fade(rho, r_in, width):
+    """0 for rho <= r_in, rising smoothly to 1 at r_in + width."""
+    return _smoothstep((np.asarray(rho, dtype=float) - r_in) / width)
 
 
 def track_rates(track, amp_floor=0.05):
@@ -134,10 +148,96 @@ def dent_params(radii, masses, cell, dent_depth=None, dent_width=2.0):
     return depths, widths, d_max - float(radii[i_max]), widened
 
 
-def sheet_cost(resolution, n_keys):
+def extra_dent_params(radii, masses, overrides, ref_mass, ref_depth, cell, dent_width=2.0):
+    """
+    Depths and widths for extra dents. Depth is ref_depth * mass / ref_mass
+    (the same proportionality as the binary's), unless an explicit depth is
+    given for that entry. Width is dent_width times the radius, but never
+    below MIN_CELLS_PER_DENT cells.
+    """
+    radii = np.asarray(radii, dtype=float)
+    masses = np.asarray(masses, dtype=float)
+    depths = np.array([ov if ov is not None else ref_depth * m / ref_mass
+                       for m, ov in zip(masses, overrides)], dtype=float)
+    widths = np.maximum(dent_width * radii, MIN_CELLS_PER_DENT * cell)
+    return depths, widths
+
+
+def _is_entry(x):
+    """(target, mass) or (target, mass, depth), target an object name, an
+    object, or a point (x, y, z)."""
+    if not isinstance(x, (tuple, list)) or len(x) not in (2, 3):
+        return False
+    if not _is_number(x[1]):
+        return False
+    return isinstance(x[0], str) or _is_point(x[0]) or hasattr(x[0], "matrix_world")
+
+
+def parse_extra(extra_masses):
+    """Validate extra_masses and return a list of (target, mass, depth_or_None)."""
+    if extra_masses is None:
+        return []
+    items = [extra_masses] if _is_entry(extra_masses) else list(extra_masses)
+    out = []
+    for it in items:
+        if not _is_entry(it):
+            raise ValueError("Each entry of extra_masses must be (target, mass) or "
+                             "(target, mass, depth), where target is an object name, "
+                             "an object, or a point (x, y, z).")
+        mass = float(it[1])
+        if mass <= 0:
+            raise ValueError("The mass of an extra dent must be positive (solar masses).")
+        depth = None
+        if len(it) == 3 and it[2] is not None:
+            if not _is_number(it[2]) or it[2] <= 0:
+                raise ValueError("The depth of an extra dent must be a positive number.")
+            depth = float(it[2])
+        out.append((it[0], mass, depth))
+    return out
+
+
+def sheet_cost(nx, ny, n_keys):
     """(vertices, vertex-keys, megabytes of shape-key data) of a sheet."""
-    nv = (int(resolution) + 1) ** 2
+    nv = (int(nx) + 1) * (int(ny) + 1)
     return nv, nv * int(n_keys), nv * int(n_keys) * 12 / 1e6
+
+
+def grid_cells(size, resolution):
+    """
+    Half-widths (hx, hy), cell counts (nx, ny) and the cell size of a sheet
+    with square cells. `size` is one number (a square sheet's half-width) or
+    (half_x, half_y); `resolution` is the number of cells along the longer
+    side. The half-widths are adjusted slightly so that the cells are
+    exactly square.
+    """
+    if np.isscalar(size):
+        hx = hy = float(size)
+    else:
+        vals = [float(v) for v in size]
+        if len(vals) != 2:
+            raise ValueError("size must be one number (the half-width of a square "
+                             "sheet) or (half_x, half_y).")
+        hx, hy = vals
+    if hx <= 0 or hy <= 0:
+        raise ValueError("size must be positive.")
+    cell = 2.0 * max(hx, hy) / float(resolution)
+    nx = max(int(round(2.0 * hx / cell)), 4)
+    ny = max(int(round(2.0 * hy / cell)), 4)
+    return nx * cell / 2.0, ny * cell / 2.0, nx, ny, cell
+
+
+def grid_vertices(nx, ny, hx, hy, sx, sy):
+    """Vertex x and y (flat arrays) and quad faces of an nx by ny sheet
+    centered at (sx, sy), faces counterclockwise seen from +z."""
+    xs = np.linspace(sx - hx, sx + hx, nx + 1)
+    ys = np.linspace(sy - hy, sy + hy, ny + 1)
+    gx, gy = np.meshgrid(xs, ys)
+    faces = []
+    for j in range(ny):
+        for i in range(nx):
+            a = j * (nx + 1) + i
+            faces.append((a, a + 1, a + nx + 2, a + nx + 1))
+    return gx.ravel(), gy.ravel(), faces
 
 
 # --- Blender side -----------------------------------------------------------
@@ -171,32 +271,40 @@ def _binary_track(b1, mode, frames):
                              np.array(list(b1["gwbpy_h_phase"]), dtype=float), "zero")
 
 
-def _sample_positions(scene, b1, b2, frame_list):
-    """World positions of both bodies at each frame, read from their animation."""
+def _sample_positions(scene, objs, frame_list):
+    """World positions of the objects at each frame, read from their animation."""
     cur = scene.frame_current
-    pos = np.zeros((len(frame_list), 2, 3))
+    pos = np.zeros((len(frame_list), len(objs), 3))
     try:
         for i, f in enumerate(frame_list):
             scene.frame_set(int(f))
             bpy.context.view_layer.update()
-            pos[i, 0] = tuple(b1.matrix_world.translation)
-            pos[i, 1] = tuple(b2.matrix_world.translation)
+            for j, o in enumerate(objs):
+                pos[i, j] = tuple(o.matrix_world.translation)
     finally:
         scene.frame_set(cur)
     return pos
 
 
-def _grid_mesh(name, n, half, cx, cy, z0):
-    xs = np.linspace(cx - half, cx + half, n + 1)
-    ys = np.linspace(cy - half, cy + half, n + 1)
-    gx, gy = np.meshgrid(xs, ys)
-    gx, gy = gx.ravel(), gy.ravel()
+def _resolve_extra(entries):
+    out = []
+    for target, mass, depth in entries:
+        if _is_point(target):
+            out.append({"kind": "point", "point": np.array(target, dtype=float),
+                        "mass": mass, "depth": depth,
+                        "label": "(%g, %g, %g)" % tuple(float(v) for v in target)})
+        else:
+            obj = target if hasattr(target, "matrix_world") else bpy.data.objects.get(str(target))
+            if obj is None:
+                raise ValueError(f"No object called {target!r} was found for extra_masses. "
+                                 f"Use an object name, an object, or a point (x, y, z).")
+            out.append({"kind": "object", "obj": obj, "mass": mass, "depth": depth,
+                        "label": obj.name})
+    return out
+
+
+def _make_sheet_mesh(name, gx, gy, faces, z0):
     verts = np.stack([gx, gy, np.full(gx.shape, z0)], axis=1)
-    faces = []
-    for j in range(n):
-        for i in range(n):
-            a = j * (n + 1) + i
-            faces.append((a, a + 1, a + n + 2, a + n + 1))
     mesh = bpy.data.meshes.new(f"{name}_mesh")
     mesh.from_pydata(verts.tolist(), [], faces)
     mesh.update()
@@ -204,7 +312,7 @@ def _grid_mesh(name, n, half, cx, cy, z0):
         mesh.shade_smooth()
     except Exception:
         pass
-    return gx, gy, mesh
+    return mesh
 
 
 def _remove_old_sheet(name):
@@ -222,7 +330,9 @@ def _remove_old_sheet(name):
 
 def animate_spacetime(size=None, resolution=80, dents=True, ripples=True,
                       dent_depth=None, dent_width=2.0, ripple_height=None,
-                      wave_speed=None, core_radius=None, sheet_offset=0.0,
+                      ripple_scale=1.0, ripple_inner_radius=None,
+                      wave_speed=None, core_radius=None, extra_masses=None,
+                      sheet_center=None, sheet_offset=0.0,
                       frames=None, frame_step=1,
                       surface_color="#0b3a66", line_color="#4de3a0",
                       line_thickness=None, max_cost=4000000,
@@ -239,9 +349,14 @@ def animate_spacetime(size=None, resolution=80, dents=True, ripples=True,
     wave arrives at each point after the delay distance / wave_speed. The
     HEIGHT of the ripples is a picture of that pattern, not a physical
     displacement, and is exaggerated; the wave speed is a visual choice. The
+    pattern is faded out inside the orbit (see ripple_inner_radius). The
     dents are the rubber-sheet analogy, not spacetime curvature: depth is
     proportional to mass, with the heavier body's dent as deep as its drawn
     radius, so a sphere sits in its dent. All sizes are Blender units.
+
+    The sheet lies in the binary's orbital plane. A PTA scene shown on it
+    has to be in that plane too (observer at the binary's height); the
+    observer then sees the binary edge-on.
 
     The sheet is animated with one shape key per frame, which is heavy: the
     console prints the cost first, and refuses above max_cost vertex-keys.
@@ -251,16 +366,18 @@ def animate_spacetime(size=None, resolution=80, dents=True, ripples=True,
     merger well, because their wavelengths differ by about ten times. The
     default speed resolves the merger (the shortest ripples span about
     seven grid cells); ripples shorter than the grid can show fade out
-    smoothly. Everything is created in a collection named after `name`.
+    smoothly. The console prints how long a ripple takes to cross the sheet.
+    Everything is created in a collection named after `name`.
 
     Parameters
     ----------
-    size : float, optional
-        Half-width of the square sheet (default: three times the largest
-        separation of the bodies).
+    size : float or (float, float), optional
+        Half-width of a square sheet, or (half_x, half_y) of a rectangle
+        (default: a square, three times the largest separation of the
+        bodies).
     resolution : int
-        Cells along each side (8 to 300). More cells show finer ripples and
-        narrower dents, at a higher cost.
+        Cells along the longer side (8 to 300); the cells are square. More
+        cells show finer ripples and narrower dents, at a higher cost.
     dents, ripples : bool
         Draw the dents / the ripples (at least one).
     dent_depth : float, optional
@@ -271,12 +388,29 @@ def animate_spacetime(size=None, resolution=80, dents=True, ripples=True,
     ripple_height : float, optional
         Height of the ripples where the strain is at its peak, next to the
         binary (default: half the deepest dent).
+    ripple_scale : float
+        Multiplies the ripple height (default 1; 0 flattens the ripples).
+    ripple_inner_radius : float, optional
+        Ripples fade to zero inside this distance from the binary's center.
+        Default: the bodies' current distance from their center, so the
+        hole shrinks as they merge. 0 turns the fade off.
     wave_speed : float, optional
         Visual speed of the ripples, in units per frame (default: chosen as
-        described above).
+        described above). Raise it to make ripples cross the sheet sooner;
+        the wavelengths grow with it.
     core_radius : float, optional
         The ripple amplitude is flat inside this distance and falls as
         1/distance outside it (default: the largest separation).
+    extra_masses : list, optional
+        Further dents: (object name or object or point (x, y, z), mass in
+        solar masses) or (..., mass, depth). The dent follows the object
+        (its x and y, projected onto the sheet). Depth is proportional to
+        mass relative to the binary's heaviest body unless you give a depth
+        in Blender units (then the mass is only printed). A planet or a
+        light star is invisible at its real mass, so give a depth.
+    sheet_center : tuple, optional
+        (x, y) center of the sheet (default: the binary's center). Use it,
+        with a rectangular size, to put the binary near one end.
     sheet_offset : float
         Moves the sheet up (positive) or down.
     frames : int, optional
@@ -285,7 +419,8 @@ def animate_spacetime(size=None, resolution=80, dents=True, ripples=True,
         Frames between keyframes (default 1). A larger step is cheaper, but
         fast ripples then alias.
     surface_color, line_color : tuple or str
-        Colors as (r, g, b) numbers from 0 to 1 or a hex string. Both glow.
+        Colors of the squares and of the grid lines, as (r, g, b) numbers
+        from 0 to 1 or a hex string. Both glow.
     line_thickness : float, optional
         Width of the grid lines (default 12% of a cell).
     max_cost : int
@@ -309,15 +444,20 @@ def animate_spacetime(size=None, resolution=80, dents=True, ripples=True,
         raise ValueError("Nothing to draw: set dents or ripples to True.")
     if dent_width <= 0:
         raise ValueError("dent_width must be positive.")
-    for label, v in (("size", size), ("ripple_height", ripple_height),
-                     ("wave_speed", wave_speed), ("core_radius", core_radius),
-                     ("dent_depth", dent_depth), ("line_thickness", line_thickness)):
+    for label, v in (("ripple_height", ripple_height), ("wave_speed", wave_speed),
+                     ("core_radius", core_radius), ("dent_depth", dent_depth),
+                     ("line_thickness", line_thickness)):
         if v is not None and v <= 0:
             raise ValueError(f"{label} must be positive.")
+    if ripple_scale < 0:
+        raise ValueError("ripple_scale must not be negative.")
+    if ripple_inner_radius is not None and ripple_inner_radius < 0:
+        raise ValueError("ripple_inner_radius must not be negative.")
     if not isinstance(name, str) or not name.strip():
         raise ValueError("name must be a non-empty string.")
     rgba(surface_color)
     rgba(line_color)
+    extras = parse_extra(extra_masses)
     scene = bpy.context.scene
     if not replace and name in bpy.data.collections:
         raise ValueError(f"A sheet called {name!r} already exists. Give this one a different "
@@ -331,7 +471,46 @@ def animate_spacetime(size=None, resolution=80, dents=True, ripples=True,
     if frame_list[-1] != frames:
         frame_list.append(frames)
     n_keys = len(frame_list)
-    nv, cost, mb = sheet_cost(resolution, n_keys)
+
+    if extras and not dents:
+        print("[gwbpy] NOTE: extra_masses is ignored because dents=False.")
+    extras_res = _resolve_extra(extras) if dents else []
+    objs = [b1, b2] + [e["obj"] for e in extras_res if e["kind"] == "object"]
+    pos_all = _sample_positions(scene, objs, frame_list)
+    pos = pos_all[:, :2, :]
+    ex_pos = np.zeros((n_keys, len(extras_res), 3))
+    k_obj = 2
+    for j, e in enumerate(extras_res):
+        if e["kind"] == "object":
+            ex_pos[:, j, :] = pos_all[:, k_obj, :]
+            k_obj += 1
+        else:
+            ex_pos[:, j, :] = e["point"][None, :]
+
+    masses = np.array([float(b1["gwbpy_mass"]), float(b2["gwbpy_mass"])])
+    radii = np.array([max(b1.dimensions) / 2.0, max(b2.dimensions) / 2.0], dtype=float)
+    center = np.array([float(c) for c in b1.get("gwbpy_center", (0.0, 0.0, 0.0))])
+    cx, cy, cz = (float(c) for c in center)
+    sep = np.hypot(pos[:, 0, 0] - pos[:, 1, 0], pos[:, 0, 1] - pos[:, 1, 1])
+    sep_max = float(sep.max())
+    r_max = float(radii.max())
+    r_orb = np.max(np.hypot(pos[:, :, 0] - cx, pos[:, :, 1] - cy), axis=1)
+
+    size_in = size if size is not None else max(3.0 * sep_max, 6.0 * r_max)
+    hx, hy, nx, ny, cell = grid_cells(size_in, resolution)
+    if sheet_center is None:
+        sx, sy = cx, cy
+    else:
+        sc = np.array(sheet_center, dtype=float).ravel()
+        if sc.size not in (2, 3) or not np.all(np.isfinite(sc)):
+            raise ValueError("sheet_center must be (x, y).")
+        sx, sy = float(sc[0]), float(sc[1])
+    u_bin = max(abs(cx - sx) / hx, abs(cy - sy) / hy)
+    if u_bin >= 1.0:
+        raise ValueError(f"The binary at ({cx:.3g}, {cy:.3g}) is outside the sheet, which spans "
+                         f"x from {sx - hx:.3g} to {sx + hx:.3g} and y from {sy - hy:.3g} to "
+                         f"{sy + hy:.3g}. Change size or sheet_center.")
+    nv, cost, mb = sheet_cost(nx, ny, n_keys)
     if cost > max_cost:
         raise ValueError(
             f"This sheet would need {cost:,} vertex-keys ({nv:,} vertices x {n_keys} keys, "
@@ -341,21 +520,16 @@ def animate_spacetime(size=None, resolution=80, dents=True, ripples=True,
     track = _binary_track(b1, mode, frames)
     if replace:
         _remove_old_sheet(name)
-    pos = _sample_positions(scene, b1, b2, frame_list)
 
-    masses = np.array([float(b1["gwbpy_mass"]), float(b2["gwbpy_mass"])])
-    radii = np.array([max(b1.dimensions) / 2.0, max(b2.dimensions) / 2.0], dtype=float)
-    center = np.array([float(c) for c in b1.get("gwbpy_center", (0.0, 0.0, 0.0))])
-    cx, cy, cz = (float(c) for c in center)
-    sep = np.hypot(pos[:, 0, 0] - pos[:, 1, 0], pos[:, 0, 1] - pos[:, 1, 1])
-    sep_max = float(sep.max())
-    r_max = float(radii.max())
-
-    half = float(size) if size is not None else max(3.0 * sep_max, 6.0 * r_max)
     core = float(core_radius) if core_radius is not None else max(sep_max, r_max)
-    cell = 2.0 * half / resolution
     depths, widths, base_shift, widened = dent_params(radii, masses, cell, dent_depth, dent_width)
-    height = float(ripple_height) if ripple_height is not None else 0.5 * float(depths.max())
+    ex_radii = np.array([max(e["obj"].dimensions) / 2.0 if e["kind"] == "object" else 0.0
+                         for e in extras_res], dtype=float)
+    ex_depths, ex_widths = extra_dent_params(
+        ex_radii, [e["mass"] for e in extras_res], [e["depth"] for e in extras_res],
+        float(masses.max()), float(depths.max()), cell, dent_width)
+    height = ((float(ripple_height) if ripple_height is not None else 0.5 * float(depths.max()))
+              * float(ripple_scale))
     speed = float(wave_speed) if wave_speed is not None else auto_wave_speed(track, cell)
     thick = float(line_thickness) if line_thickness is not None else 0.12 * cell
     z_base = cz + float(sheet_offset) + base_shift
@@ -363,10 +537,14 @@ def animate_spacetime(size=None, resolution=80, dents=True, ripples=True,
     w_max, w_start = track_rates(track)
     lam_min = speed * 2.0 * np.pi / w_max
     lam_start = speed * 2.0 * np.pi / w_start
+    far = max(float(np.hypot(sx + dx - cx, sy + dy - cy))
+              for dx in (-hx, hx) for dy in (-hy, hy))
+    t_cross = far / speed
+
     print(f"[gwbpy] Spacetime sheet '{name}' for the {mode} binary "
-          f"({masses[0]:g} + {masses[1]:g} Msun): half-width {half:.3g} units, "
-          f"{resolution} x {resolution} cells of {cell:.3g}, {n_keys} keyframes "
-          f"({nv:,} vertices, about {mb:.0f} MB of shape keys).")
+          f"({masses[0]:g} + {masses[1]:g} Msun): {2 * hx:.3g} x {2 * hy:.3g} units "
+          f"({nx} x {ny} cells of {cell:.3g}), centered at ({sx:.3g}, {sy:.3g}), "
+          f"{n_keys} keyframes ({nv:,} vertices, about {mb:.0f} MB of shape keys).")
     if dents:
         print(f"[gwbpy] Dents: depths {depths[0]:.3g} / {depths[1]:.3g}, widths "
               f"{widths[0]:.3g} / {widths[1]:.3g} units (rubber-sheet analogy, not "
@@ -375,13 +553,47 @@ def animate_spacetime(size=None, resolution=80, dents=True, ripples=True,
             print(f"[gwbpy] NOTE: a dent was widened to {MIN_CELLS_PER_DENT:g} cells so the grid "
                   f"can show it. A higher resolution, a smaller size or a larger body_scale "
                   f"gives sharper dents.")
+        for j, e in enumerate(extras_res):
+            share = 100.0 * float(ex_depths[j]) / float(depths.max())
+            print(f"[gwbpy] Extra dent under '{e['label']}': mass {e['mass']:g} Msun, depth "
+                  f"{ex_depths[j]:.3g} units ({share:.2g}% of the deepest), width "
+                  f"{ex_widths[j]:.3g} units"
+                  + (" (depth set by you)." if e["depth"] is not None else "."))
+            if e["depth"] is None and share < 1.0:
+                print(f"[gwbpy] NOTE: at this mass the dent under '{e['label']}' is far too shallow "
+                      f"to see. Give an explicit depth as a third item, for example "
+                      f"('{e['label']}', {e['mass']:g}, {float(radii.max()):.2g}).")
+            xj, yj, zj = ex_pos[:, j, 0], ex_pos[:, j, 1], ex_pos[:, j, 2]
+            if not np.any((np.abs(xj - sx) <= hx) & (np.abs(yj - sy) <= hy)):
+                print(f"[gwbpy] NOTE: '{e['label']}' is never over the sheet, so its dent does "
+                      f"not show.")
+            dz = float(np.mean(zj)) - z_base
+            if abs(dz) > max(4.0 * cell, 2.0 * float(ex_radii[j])):
+                print(f"[gwbpy] NOTE: '{e['label']}' is {dz:+.3g} units from the sheet vertically; "
+                      f"its dent is placed under its (x, y) on the sheet.")
     if ripples:
-        print(f"[gwbpy] Ripples: height {height:.3g} units next to the binary, flat inside "
-              f"{core:.3g} units and falling as 1/distance outside; visual wave speed "
-              f"{speed:.3g} units per frame ({'chosen automatically' if wave_speed is None else 'yours'}); "
-              f"wavelength {lam_start:.3g} units ({lam_start / cell:.1f} cells) at the start, "
+        if ripple_inner_radius is None:
+            inner_txt = (f"faded out inside the orbit (radius up to {float(r_orb.max()):.3g} units, "
+                         f"shrinking as the bodies approach; ripple_inner_radius=0 turns this off)")
+        elif ripple_inner_radius == 0:
+            inner_txt = "not faded inside the orbit (ripple_inner_radius=0)"
+        else:
+            inner_txt = f"faded out inside a radius of {float(ripple_inner_radius):.3g} units"
+        print(f"[gwbpy] Ripples: height {height:.3g} units next to the binary, flat out to "
+              f"{core:.3g} units and falling as 1/distance outside; {inner_txt}; visual wave "
+              f"speed {speed:.3g} units per frame "
+              f"({'chosen automatically' if wave_speed is None else 'yours'}); wavelength "
+              f"{lam_start:.3g} units ({lam_start / cell:.1f} cells) at the start, "
               f"{lam_min:.3g} units ({lam_min / cell:.1f} cells) at the fastest. "
               f"EXAGGERATED and not a physical displacement.")
+        print(f"[gwbpy] A ripple takes about {t_cross:.0f} frames to reach the farthest corner "
+              f"of the sheet (the clip is {frames} frames).")
+        if t_cross > frames:
+            print("[gwbpy] NOTE: ripples will not reach the far end of the sheet within the "
+                  "clip. Raise wave_speed, or shorten the sheet.")
+        if u_bin > 1.0 - EDGE_FADE:
+            print("[gwbpy] NOTE: the binary sits in the faded edge zone of the sheet, so "
+                  "ripples near it are partly faded. Enlarge size or move sheet_center.")
         if (w_max / speed) * cell > TAPER_K0:
             print(f"[gwbpy] NOTE: at this wave speed the shortest ripples are shorter than the "
                   f"grid can show, so they fade out smoothly. Lower wave_speed to see them.")
@@ -394,7 +606,8 @@ def animate_spacetime(size=None, resolution=80, dents=True, ripples=True,
 
     surf = make_material(f"{name}_surface", surface_color, emission=0.35, roughness=0.9, specular=0.0)
     lines = make_material(f"{name}_lines", line_color, emission=2.0, roughness=1.0, specular=0.0)
-    gx, gy, mesh = _grid_mesh(name, resolution, half, cx, cy, z_base)
+    gx, gy, faces = grid_vertices(nx, ny, hx, hy, sx, sy)
+    mesh = _make_sheet_mesh(name, gx, gy, faces, z_base)
     mesh.materials.append(surf)
     mesh.materials.append(lines)
 
@@ -406,14 +619,20 @@ def animate_spacetime(size=None, resolution=80, dents=True, ripples=True,
 
     rho = np.hypot(gx - cx, gy - cy)
     phi = np.arctan2(gy - cy, gx - cx)
-    fade = edge_fade(gx, gy, cx, cy, half)
+    fade = edge_fade(gx, gy, sx, sy, (hx, hy))
+    cent = np.concatenate([pos[:, :, :2], ex_pos[:, :, :2]], axis=1)
+    all_depths = np.concatenate([depths, ex_depths])
+    all_widths = np.concatenate([widths, ex_widths])
     for i, fv in enumerate(frame_list):
         z = np.full(gx.shape, z_base)
         if dents:
-            z += dent_field(gx, gy, [(pos[i, 0, 0], pos[i, 0, 1]), (pos[i, 1, 0], pos[i, 1, 1])],
-                            depths, widths)
-        if ripples:
+            centers = [(float(c[0]), float(c[1])) for c in cent[i]]
+            z += dent_field(gx, gy, centers, all_depths, all_widths)
+        if ripples and height > 0.0:
             fld, k = ripple_field(rho, phi, float(fv), track, speed, core)
+            r_in = float(r_orb[i]) if ripple_inner_radius is None else float(ripple_inner_radius)
+            if ripple_inner_radius is None or r_in > 0.0:
+                fld = fld * inner_fade(rho, r_in, max(INNER_FADE_CELLS * cell, 0.5 * r_in))
             z += height * fld * taper(k, cell) * fade
         co = np.stack([gx, gy, z], axis=1).astype(np.float32).ravel()
         kb = obj.shape_key_add(name=f"f{i:04d}", from_mix=False)
@@ -539,7 +758,7 @@ def self_test(verbose=True):
     check("the automatic speed gives the shortest ripples about seven cells",
           ok, f"{kmax * cell / want_k:.3f} of the target")
 
-    # 7. Taper and edge fade.
+    # 7. Taper and edge fade, for a square and for a rectangular sheet.
     ks = np.array([0.0, 0.4, 1.0, 1.4, 1.8, 3.0]) / 2.0
     tp = taper(ks, 2.0)
     xs = np.linspace(0.0, 10.0, 101)
@@ -549,12 +768,62 @@ def self_test(verbose=True):
           and np.all(np.diff(tp) <= 1e-12)
           and abs(ef[0] - 1) < 1e-12 and abs(ef[70] - 1) < 1e-12 and abs(ef[-1]) < 1e-12
           and np.all(np.diff(ef) <= 1e-12))
-    check("the resolution taper and the edge fade run smoothly from 1 to 0", ok)
+    er = edge_fade(np.array([0.0, 9.0, 10.0, 0.0, 0.0]), np.array([0.0, 0.0, 0.0, 1.0, 2.0]),
+                   0.0, 0.0, (10.0, 2.0))
+    ok = (ok and abs(er[0] - 1) < 1e-12 and 0.0 < er[1] < 1.0 and abs(er[2]) < 1e-12
+          and abs(er[3] - 1) < 1e-12 and abs(er[4]) < 1e-12)
+    check("the resolution taper and the edge fade (square and rectangular) run smoothly from 1 to 0", ok)
 
     # 8. Cost.
-    nv, cost, mb = sheet_cost(80, 260)
+    nv, cost, mb = sheet_cost(80, 80, 260)
     check("the cost estimate counts vertices and keys",
           nv == 6561 and cost == 6561 * 260 and abs(mb - 20.47) < 0.01, f"{cost:,} vertex-keys")
+
+    # 9. The inner fade: zero inside, one outside, smooth between.
+    rr9 = np.linspace(0.0, 10.0, 1001)
+    f9 = inner_fade(rr9, 3.0, 2.0)
+    ok = (np.allclose(f9[rr9 <= 3.0], 0.0) and np.allclose(f9[rr9 >= 5.0], 1.0)
+          and np.all(np.diff(f9) >= -1e-12) and abs(f9[400] - 0.5) < 1e-9)
+    check("the inner fade is zero inside the orbit, one beyond it, and smooth between", ok)
+
+    # 10. Rectangular grids: square cells, the right counts and orientation.
+    hx, hy, nx, ny, cl = grid_cells((40.0, 12.0), 100)
+    hs, hs2, ns, ns2, cs = grid_cells(10.0, 50)
+    gxs, gys, fcs = grid_vertices(nx, ny, hx, hy, 15.0, 1.0)
+    f0_ = fcs[0]
+    ok = (nx == 100 and ny == 30 and abs(cl - 0.8) < 1e-12
+          and abs(hx - 40.0) < 1e-9 and abs(hy - 12.0) < 1e-9
+          and ns == ns2 == 50 and abs(cs - 0.4) < 1e-12
+          and len(gxs) == 101 * 31 and len(fcs) == nx * ny
+          and max(max(f) for f in fcs) == len(gxs) - 1
+          and abs(gxs.min() - (15.0 - 40.0)) < 1e-9 and abs(gxs.max() - 55.0) < 1e-9
+          and abs(gys.min() - (1.0 - 12.0)) < 1e-9 and abs(gys.max() - 13.0) < 1e-9
+          and abs((gxs[1] - gxs[0]) - cl) < 1e-9 and abs((gys[nx + 1] - gys[0]) - cl) < 1e-9
+          and gxs[f0_[1]] - gxs[f0_[0]] > 0 and gys[f0_[3]] - gys[f0_[0]] > 0)
+    try:
+        grid_cells((1.0, 2.0, 3.0), 50)
+        ok = False
+    except ValueError:
+        pass
+    check("a rectangular sheet has square cells, the right vertex and face counts, and "
+          "counterclockwise faces", ok)
+
+    # 11. Extra dents: parsing and sizes.
+    got = parse_extra([("A", 1.4), ((1.0, 2.0, 3.0), 2.0, 0.5)])
+    one = parse_extra(("B", 3.0))
+    ok = (got[0] == ("A", 1.4, None) and got[1] == ((1.0, 2.0, 3.0), 2.0, 0.5)
+          and one == [("B", 3.0, None)] and parse_extra(None) == [])
+    for bad in ([("A", -1.0)], ["A"], [("A", 1.0, 0.0)], [(1.0, 2.0)]):
+        try:
+            parse_extra(bad)
+            ok = False
+        except ValueError:
+            pass
+    d_ex, w_ex = extra_dent_params([0.0, 1.0, 3.0], [1.5, 3.0, 15.0], [None, 0.7, None],
+                                   30.0, 4.0, 0.5, 2.0)
+    ok = ok and np.allclose(d_ex, [0.2, 0.7, 2.0]) and np.allclose(w_ex, [1.25, 2.0, 6.0])
+    check("extra dents parse, scale with mass unless a depth is given, and are never narrower "
+          "than 2.5 cells", ok)
 
     if verbose:
         print(f"{sum(results)} of {len(results)} checks passed.")
