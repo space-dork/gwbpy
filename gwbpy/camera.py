@@ -394,6 +394,14 @@ def _get_rig(scene, camera, ortho, lens, keep_keyframes):
     if lens is not None:
         cam_data.lens = float(lens)
     scene.camera = cam_obj
+    # Plots made by plot_residuals() always face the camera in use.
+    for _o in bpy.data.objects:
+        if _o.get("gwbpy_faces_camera"):
+            _c = next((c for c in _o.constraints if c.name == "gwbpy_face"), None)
+            if _c is None:
+                _c = _o.constraints.new('COPY_ROTATION')
+                _c.name = "gwbpy_face"
+            _c.target = cam_obj
     return cam_obj, tgt
 
 

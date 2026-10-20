@@ -74,7 +74,7 @@ def _euler_pointing(direction):
 
 def _remove_old_pta(name):
     """Remove the PTA collections called `name`, and everything in them."""
-    pat = re.compile(re.escape(name) + r"(_psr\d+|_packets|_plot)?")
+    pat = re.compile(re.escape(name) + r"(_psr\d+|_packets|_plot|_plotimg)?")
     colls = [c for c in bpy.data.collections if pat.fullmatch(c.name)]
     for coll in colls:
         for obj in list(coll.objects):
@@ -733,11 +733,22 @@ def animate_pta(n_pulsars: int = 5,
     print(f"[gwbpy] animate_pta complete: {total} {style} (per pulsar: {per}), "
           f"{frames} frames, collection '{coll.name}'"
           + (", gravitational wave applied." if gw_on else "."))
+    _cf = np.linspace(1.0, float(frames), 600)
+    if gw_on:
+        _cd = gwwave.timing_delay(_cf, p_hats, travel, omega_hat, P_orb, gw_amp)
+    else:
+        _cd = np.zeros((n, len(_cf)))
     results = {
         "pulsar": np.array([r[0] for r in residual_rows], dtype=int),
         "emit_frame": np.array([r[1] for r in residual_rows]),
         "arrival_frame": np.array([r[2] for r in residual_rows]),
         "delay_frames": np.array([r[3] for r in residual_rows]),
+        "curve_frame": _cf,
+        "curve_delay": _cd,
+        "colors": list(cols),
+        "frames": int(frames),
+        "gw": bool(gw_on),
+        "name": name,
     }
     if save_residuals is not None:
         import csv
