@@ -131,9 +131,10 @@ def auto_wave_speed(track, cell, cells_per_wavelength=CELLS_PER_WAVELENGTH):
 
 def dent_params(radii, masses, cell, dent_depth=None, dent_width=2.0):
     """
-    Depths and widths of the dents. Depth is proportional to mass; the heavier
-    body's depth is dent_depth (default: its drawn radius, so that a sphere
-    sits in its dent). Width is dent_width times the drawn radius, but never
+    Depths and widths of the dents. Each body's depth is its drawn radius plus a
+    common raise, chosen so that the heavier body's depth is dent_depth (default:
+    its drawn radius, so that a sphere sits in its dent). Width is dent_width
+    times the drawn radius, but never
     below MIN_CELLS_PER_DENT cells. Returns (depths, widths, base_shift,
     widened), where base_shift raises the sheet so that the heavier body
     sits in its dent when dent_depth is not the default.
@@ -142,7 +143,7 @@ def dent_params(radii, masses, cell, dent_depth=None, dent_width=2.0):
     masses = np.asarray(masses, dtype=float)
     i_max = int(np.argmax(masses))
     d_max = float(radii[i_max]) if dent_depth is None else float(dent_depth)
-    depths = d_max * masses / masses[i_max]
+    depths = radii + (d_max - float(radii[i_max]))
     widths = np.maximum(dent_width * radii, MIN_CELLS_PER_DENT * cell)
     widened = bool(np.any(widths > dent_width * radii + 1e-12))
     return depths, widths, d_max - float(radii[i_max]), widened
@@ -381,7 +382,11 @@ def animate_spacetime(size=None, resolution=80, dents=True, ripples=True,
     dents, ripples : bool
         Draw the dents / the ripples (at least one).
     dent_depth : float, optional
-        Depth of the heavier body's dent (default: its drawn radius).
+        Depth of the heavier body's dent (default: its drawn radius). The sheet
+        is raised by dent_depth minus that radius, and every other body's dent
+        is deeper than its radius by the same amount, so that each sphere rests
+        at the bottom of its own dent. The dent depths are then no longer in
+        proportion to the masses; the sphere sizes carry the mass contrast.
     dent_width : float
         Dent softening width, in drawn radii (widened to 2.5 cells if
         narrower).
@@ -564,6 +569,12 @@ def animate_spacetime(size=None, resolution=80, dents=True, ripples=True,
                       f"to see. Give an explicit depth as a third item, for example "
                       f"('{e['label']}', {e['mass']:g}, {float(radii.max()):.2g}).")
             xj, yj, zj = ex_pos[:, j, 0], ex_pos[:, j, 1], ex_pos[:, j, 2]
+            if ex_radii[j] > 0:
+                _above = z_base - float(np.mean(zj))
+                print(f"[gwbpy] To rest '{e['label']}' at the bottom of its dent, use a "
+                      f"depth of about {_above + float(ex_radii[j]):.3g} (the flat sheet is "
+                      f"{_above:.3g} units above its center, plus its radius "
+                      f"{float(ex_radii[j]):.3g}).")
             if not np.any((np.abs(xj - sx) <= hx) & (np.abs(yj - sy) <= hy)):
                 print(f"[gwbpy] NOTE: '{e['label']}' is never over the sheet, so its dent does "
                       f"not show.")
@@ -692,8 +703,8 @@ def self_test(verbose=True):
     # 2. Dent sizes: depth by mass, width never below 2.5 cells.
     d, w, shift, widened = dent_params([4.43, 2.216], [30.0, 15.0], 2.4)
     d2, w2, s2, wd2 = dent_params([4.43, 2.216], [30.0, 15.0], 0.5, dent_depth=6.0)
-    ok = (np.allclose(d, [4.43, 2.215]) and np.allclose(w, [8.86, 6.0]) and abs(shift) < 1e-12
-          and widened and np.allclose(d2, [6.0, 3.0]) and abs(s2 - (6.0 - 4.43)) < 1e-12
+    ok = (np.allclose(d, [4.43, 2.216]) and np.allclose(w, [8.86, 6.0]) and abs(shift) < 1e-12
+          and widened and np.allclose(d2, [6.0, 3.786]) and abs(s2 - (6.0 - 4.43)) < 1e-12
           and not wd2)
     check("dent depths follow the masses, narrow dents are widened to 2.5 cells, and the "
           "sheet is raised when the depth is changed", ok)
@@ -824,6 +835,20 @@ def self_test(verbose=True):
     ok = ok and np.allclose(d_ex, [0.2, 0.7, 2.0]) and np.allclose(w_ex, [1.25, 2.0, 6.0])
     check("extra dents parse, scale with mass unless a depth is given, and are never narrower "
           "than 2.5 cells", ok)
+
+    # 12. With a custom depth, every body still rests at the bottom of its dent.
+    ok = True
+    for _ in range(20):
+        radii12 = rng.uniform(0.5, 6.0, 3)
+        masses12 = rng.uniform(1.0, 40.0, 3)
+        dd12 = rng.uniform(1.0, 20.0)
+        deps12, _w12, shift12, _wd12 = dent_params(radii12, masses12, 0.5, dent_depth=dd12)
+        ok = (ok and np.allclose(deps12 - shift12, radii12)
+              and abs(shift12 - (dd12 - radii12[int(np.argmax(masses12))])) < 1e-12)
+    deps0, _w0, shift0, _wd0 = dent_params([4.43, 2.216], [30.0, 15.0], 0.5)
+    ok = ok and abs(shift0) < 1e-12 and np.allclose(deps0, [4.43, 2.216])
+    check("with any dent_depth, every body rests at the bottom of its own dent (the sheet "
+          "is raised by the same amount for all of them)", ok)
 
     if verbose:
         print(f"{sum(results)} of {len(results)} checks passed.")
