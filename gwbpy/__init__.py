@@ -7,7 +7,7 @@ from .camera import frame_scene, camera_tour, camera_orbit, camera_targets
 from .plotimage import plot_residuals
 from .spacetime import animate_spacetime
 
-__version__ = "0.1.0a2"
+__version__ = "0.1.0a3"
 __all__ = ["setup", "animate_binary_physical", "animate_gw_polarization",
            "animate_pulsar", "animate_pta", "frame_scene", "camera_tour",
            "camera_orbit", "camera_targets", "plot_residuals", "animate_spacetime"]
