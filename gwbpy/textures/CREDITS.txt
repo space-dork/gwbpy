@@ -1,0 +1,8 @@
+earth.jpg: "Equirectangular Projected Earth for LARGEST"
+https://svs.gsfc.nasa.gov/3615/
+NASA/Goddard Space Flight Center Scientific Visualization Studio.
+The Blue Marble Next Generation data is courtesy of Reto Stockli (NASA/GSFC)
+and NASA's Earth Observatory.
+The look was art-directed for a film, so it is not a scientific rendering.
+Use does not imply NASA endorsement. Check NASA's media usage guidelines
+before redistributing this image separately.

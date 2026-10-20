@@ -17,6 +17,7 @@ light-years away; here signals cross in tens of frames), and the timing
 shifts are hugely exaggerated.
 """
 
+import os
 import re
 
 import numpy as np
@@ -30,7 +31,7 @@ except ImportError:
 
 from . import gwwave
 from .animate import _set_linear_interpolation
-from .materials import make_material, rgba
+from .materials import make_material, make_texture_material, rgba
 from .polarization import _find_circular_binary
 from .pulsar import animate_pulsar, _uv_sphere_mesh, _cone_mesh
 
@@ -72,6 +73,84 @@ def _euler_pointing(direction):
     return v.to_track_quat('Z', 'Y').to_euler()
 
 
+def _earth_sphere_data(radius, n_u=64, n_v=32):
+    """
+    Vertices, faces and per-corner UVs of a sphere for an equirectangular
+    (longitude/latitude) map. The north pole is +z, longitude 0 (the center of
+    the image) faces +x, and east is counterclockwise seen from +z. The UVs are
+    listed in the order of the faces' corners. Pure Python, no Blender needed.
+    """
+    if n_u < 3 or n_v < 3:
+        raise ValueError("n_u and n_v must be at least 3.")
+    verts = [(0.0, 0.0, -radius)]                        # the south pole is vertex 0
+    for j in range(1, n_v):
+        lat = np.pi * (j / n_v - 0.5)
+        for i in range(n_u):
+            lon = 2.0 * np.pi * (i / n_u - 0.5)
+            verts.append((radius * np.cos(lat) * np.cos(lon),
+                          radius * np.cos(lat) * np.sin(lon),
+                          radius * np.sin(lat)))
+    north = len(verts)
+    verts.append((0.0, 0.0, radius))
+
+    def ring(j, i):
+        return 1 + (j - 1) * n_u + (i % n_u)
+
+    faces, uvs = [], []
+    for i in range(n_u):
+        u0, u1, um = i / n_u, (i + 1) / n_u, (i + 0.5) / n_u
+        faces.append((0, ring(1, i + 1), ring(1, i)))
+        uvs += [(um, 0.0), (u1, 1.0 / n_v), (u0, 1.0 / n_v)]
+    for j in range(1, n_v - 1):
+        v0, v1 = j / n_v, (j + 1) / n_v
+        for i in range(n_u):
+            u0, u1 = i / n_u, (i + 1) / n_u
+            faces.append((ring(j, i), ring(j, i + 1), ring(j + 1, i + 1), ring(j + 1, i)))
+            uvs += [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
+    vt = (n_v - 1) / n_v
+    for i in range(n_u):
+        u0, u1, um = i / n_u, (i + 1) / n_u, (i + 0.5) / n_u
+        faces.append((ring(n_v - 1, i), ring(n_v - 1, i + 1), north))
+        uvs += [(u0, vt), (u1, vt), (um, 1.0)]
+    return verts, faces, uvs
+
+
+def _earth_sphere_mesh(name, radius, n_u=64, n_v=32):
+    verts, faces, uvs = _earth_sphere_data(radius, n_u, n_v)
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    layer = mesh.uv_layers.new(name="UVMap")
+    for k, uv in enumerate(uvs):
+        layer.data[k].uv = uv
+    try:
+        mesh.shade_smooth()
+    except Exception:
+        try:
+            for poly in mesh.polygons:
+                poly.use_smooth = True
+        except Exception:
+            pass
+    return mesh
+
+
+def _texture_path(spec):
+    """Resolve observer_texture: "earth" (or True) is the bundled image."""
+    if spec is True or (isinstance(spec, str) and spec.strip().lower() == "earth"):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "textures", "earth.jpg")
+        if not os.path.isfile(path):
+            raise ValueError("The bundled Earth texture is missing from this "
+                             "installation (gwbpy/textures/earth.jpg). Pass "
+                             "observer_texture=<path to an equirectangular image> "
+                             "instead.")
+        return path
+    path = os.path.abspath(os.path.expanduser(str(spec)))
+    if not os.path.isfile(path):
+        raise ValueError(f"Texture file not found: {path}")
+    return path
+
+
 def _remove_old_pta(name):
     """Remove the PTA collections called `name`, and everything in them."""
     pat = re.compile(re.escape(name) + r"(_psr\d+|_packets|_plot|_plotimg)?")
@@ -86,6 +165,8 @@ def _remove_old_pta(name):
         bpy.data.meshes.remove(mesh)
     for mat in [m for m in bpy.data.materials if m.users == 0 and m.name.startswith(prefix)]:
         bpy.data.materials.remove(mat)
+    for img in [i for i in bpy.data.images if i.users == 0 and i.name.startswith(prefix)]:
+        bpy.data.images.remove(img)
 
 
 def _draw_residual_plot(coll, name, pts, ymax_frames, frames, center, right, up,
@@ -194,6 +275,7 @@ def animate_pta(n_pulsars: int = 5,
                 observer_position=(0.0, 0.0, 0.0),
                 observer_size: float = None,
                 observer_color="#3377ff",
+                observer_texture=None,
                 pulsar_radius: float = None,
                 period_frames=30.0,
                 vary_periods: bool = True,
@@ -282,8 +364,14 @@ def animate_pta(n_pulsars: int = 5,
         Sphere radii in Blender units (defaults: pulsar 4% of the median
         distance, observer twice that).
     observer_color : tuple or str
-        Observer color. There is no Earth model yet; a blue sphere
-        (for example "#2a62d9") is the stand-in.
+        Observer color (used when no texture is given).
+    observer_texture : str, optional
+        An equirectangular image wrapped around the observer, such as an
+        Earth map: "earth" for the bundled NASA image (credits in the
+        README), or the path to your own image file. The north pole is +z
+        and the prime meridian faces +x. The image is packed into the .blend
+        file. The observer does not rotate. Shows in Material Preview or
+        renders.
     period_frames : float or sequence
         Frames per rotation. A single number is a base value that is
         randomized per pulsar by a factor of 0.75 to 1.35 if vary_periods
@@ -502,6 +590,7 @@ def animate_pta(n_pulsars: int = 5,
     for c in cols:
         rgba(c)
     rgba(observer_color)
+    tex_path = None if observer_texture is None else _texture_path(observer_texture)
 
     print(f"[gwbpy] PTA '{name}': {n} pulsars, distances "
           f"{dists.min():.3g} to {dists.max():.3g} units, spin periods "
@@ -559,8 +648,12 @@ def animate_pta(n_pulsars: int = 5,
     scene.collection.children.link(coll)
 
     # The observer.
-    obs_mat = make_material(f"{name}_observer", observer_color, emission=1.0, roughness=0.5)
-    obs_mesh = _uv_sphere_mesh(f"{name}_observer_mesh", observer_size)
+    if tex_path is None:
+        obs_mat = make_material(f"{name}_observer", observer_color, emission=1.0, roughness=0.5)
+        obs_mesh = _uv_sphere_mesh(f"{name}_observer_mesh", observer_size)
+    else:
+        obs_mat = make_texture_material(f"{name}_observer", tex_path, emission=0.5)
+        obs_mesh = _earth_sphere_mesh(f"{name}_observer_mesh", observer_size)
     obs_mesh.materials.append(obs_mat)
     obs = bpy.data.objects.new(f"{name}_observer", obs_mesh)
     coll.objects.link(obs)

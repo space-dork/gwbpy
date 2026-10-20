@@ -21,4 +21,4 @@ classifiers = [
 include = ["gwbpy*"]
 
 [tool.setuptools.package-data]
-gwbpy = ["scripts/*.sh", "workers/*.py"]
+gwbpy = ["scripts/*.sh", "workers/*.py", "textures/*.jpg", "textures/*.txt"]

@@ -152,3 +152,14 @@ Citations were copied or recalled by hand. Check them before use.
 
 No license has been chosen yet. pyseobnr, which the physics environment installs,
 is GPL-3.0-or-later.
+
+## Image credits
+
+The Earth texture bundled with gwbpy (`gwbpy/textures/earth.jpg`, used with
+`observer_texture="earth"`) is "Equirectangular Projected Earth for LARGEST"
+(https://svs.gsfc.nasa.gov/3615/): NASA/Goddard Space Flight Center Scientific
+Visualization Studio. The Blue Marble Next Generation data is courtesy of Reto
+Stockli (NASA/GSFC) and NASA's Earth Observatory. The look was art-directed for
+a film, so it is not a scientific rendering. This use does not imply NASA
+endorsement. Check NASA's media usage guidelines before redistributing it
+separately.

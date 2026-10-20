@@ -8,6 +8,8 @@ Colors can be an (r, g, b) or (r, g, b, a) tuple of numbers from 0 to 1
 string like "#66ccff" (the same as the hex field in the picker).
 """
 
+import os
+
 try:
     import bpy
 except ImportError:
@@ -104,4 +106,54 @@ def make_material(name: str, color, emission: float = 0.0, roughness: float = 0.
         _set_input(bsdf, ("Emission Strength",), float(emission))
     else:
         _set_input(bsdf, ("Emission Strength",), 0.0)
+    return mat
+
+
+def make_texture_material(name: str, image_path, emission: float = 0.5,
+                          roughness: float = 0.8, specular: float = 0.1):
+    """
+    A material whose color comes from an image (mapped through the mesh's UV
+    coordinates), with a gentle glow so it shows even without lights. The
+    image is packed into the .blend file when possible. Returns the material.
+    """
+    if bpy is None:
+        raise RuntimeError("make_texture_material() must be called from inside Blender.")
+    path = os.path.abspath(os.path.expanduser(str(image_path)))
+    if not os.path.isfile(path):
+        raise ValueError(f"Texture file not found: {path}")
+    mat = make_material(name, (1.0, 1.0, 1.0), emission=0.0, roughness=roughness,
+                        specular=specular)
+    tree = getattr(mat, "node_tree", None)
+    bsdf = None
+    if tree is not None:
+        bsdf = next((n for n in tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+    if bsdf is None:
+        raise RuntimeError("Could not build shader nodes for the texture material "
+                           "(see the warning above).")
+    img = bpy.data.images.load(path, check_existing=False)
+    img.name = f"{name}_img"
+    try:
+        img.colorspace_settings.name = 'sRGB'
+    except Exception:
+        pass
+    try:
+        img.pack()
+        packed = img.packed_file is not None
+    except Exception:
+        packed = False
+    if not packed:
+        print(f"[gwbpy] WARNING: could not pack the texture into the .blend, so it "
+              f"depends on the file {path}.")
+    coord = tree.nodes.new('ShaderNodeTexCoord')
+    tex = tree.nodes.new('ShaderNodeTexImage')
+    tex.image = img
+    tex.interpolation = 'Linear'
+    tex.extension = 'EXTEND'
+    tree.links.new(coord.outputs['UV'], tex.inputs['Vector'])
+    tree.links.new(tex.outputs['Color'], bsdf.inputs['Base Color'])
+    if emission > 0:
+        sock = bsdf.inputs.get("Emission Color") or bsdf.inputs.get("Emission")
+        if sock is not None:
+            tree.links.new(tex.outputs['Color'], sock)
+        _set_input(bsdf, ("Emission Strength",), float(emission))
     return mat
