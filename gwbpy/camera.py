@@ -643,6 +643,12 @@ def camera_targets(verbose=True):
     "binary" (if one exists), and the top-level gwbpy collections. A target
     can also be any object or collection name, a name prefix, a list of
     these, or a point (x, y, z). Returns the list of names.
+
+    Parameters
+    ----------
+    verbose : bool
+        Print the list of targets and the available views (default True);
+        False only returns the list.
     """
     _need_bpy("camera_targets")
     names = ["all"]

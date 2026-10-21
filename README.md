@@ -23,9 +23,15 @@ Gravitational-wave and pulsar visualization for Blender.
   a dent under each body and ripples spreading out from it.
 - `frame_scene()`, `camera_tour()`, `camera_orbit()`, `camera_targets()`: put
   the camera on any part of the scene, fly between parts, or circle them.
+- `draw_pta_geometry()`: arrows from the observer to the pulsars and along the
+  direction the wave travels, to recreate a PTA geometry diagram.
+- `docs()`: print the full list of options of any function.
 
-Each function documents its options: in Blender's Python console, run
-`help(gwbpy.animate_pta)` and so on. The console also prints what it did,
+Each function documents its options: run `gwbpy.docs()` for the list, or
+`gwbpy.docs("animate_pta")` and so on, in Blender's Python console. (Python's
+built-in `help()` can freeze Blender on long output: it opens a pager that waits
+for a keypress in the System Console window. If that happens, click that window
+and press q. `docs()` avoids the problem.) The console also prints what it did,
 including warnings, so keep Window > Toggle System Console open.
 
 ## Tested on
