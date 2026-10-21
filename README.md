@@ -226,5 +226,10 @@ Citations were copied or recalled by hand. Check them before use.
 
 ## License
 
-No license has been chosen yet. pyseobnr, which the physics environment installs,
-is GPL-3.0-or-later.
+gwbpy is free software, released under the GNU General Public License, version 3
+or (at your option) any later version (GPL-3.0-or-later); see the file `LICENSE`.
+This matches pyseobnr, which the physics environment installs and which is also
+GPL-3.0-or-later.
+
+The bundled Earth image is not covered by this license: it has its own credit and
+terms (see the image credits above and `gwbpy/textures/CREDITS.txt`).
