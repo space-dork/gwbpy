@@ -26,6 +26,7 @@ Gravitational-wave and pulsar visualization for Blender.
 - `draw_pta_geometry()`: arrows from the observer to the pulsars and along the
   direction the wave travels, to recreate a PTA geometry diagram.
 - `docs()`: print the full list of options of any function.
+- `clear_scene()`: remove what gwbpy made (or everything) to rebuild a scene.
 
 Each function documents its options: run `gwbpy.docs()` for the list, or
 `gwbpy.docs("animate_pta")` and so on, in Blender's Python console. (Python's

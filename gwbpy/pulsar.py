@@ -51,6 +51,21 @@ def _cone_mesh(name: str, length: float, half_angle_rad: float, segments: int = 
     return mesh
 
 
+def _axis_mesh(name: str, half_length: float, radius: float, segments: int = 8):
+    """A thin open tube along z from -half_length to +half_length."""
+    verts = []
+    for z in (-half_length, half_length):
+        for i in range(segments):
+            a = 2.0 * np.pi * i / segments
+            verts.append((radius * np.cos(a), radius * np.sin(a), z))
+    faces = [(i, (i + 1) % segments, segments + (i + 1) % segments, segments + i)
+             for i in range(segments)]
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    return mesh
+
+
 def _remove_old_pulsar(name: str):
     """Remove the collection called `name` and everything in it, plus the
     meshes and materials that become unused. Other objects are left alone."""
@@ -59,7 +74,7 @@ def _remove_old_pulsar(name: str):
         for obj in list(coll.objects):
             bpy.data.objects.remove(obj, do_unlink=True)
         bpy.data.collections.remove(coll)
-    pat = re.escape(name) + r"_(star|beam|observer)(_mesh)?(\.\d{3})?"
+    pat = re.escape(name) + r"_(star|beam|observer|axis)(_mesh)?(\.\d{3})?"
     for mesh in [m for m in bpy.data.meshes if m.users == 0 and re.fullmatch(pat, m.name)]:
         bpy.data.meshes.remove(mesh)
     for mat in [m for m in bpy.data.materials if m.users == 0 and re.fullmatch(pat, m.name)]:
@@ -137,10 +152,16 @@ def animate_pulsar(radius: float = 1.0,
                    phase_deg: float = 0.0,
                    flash_frames: float = 3.0,
                    flash_gain: float = 3.0,
+                   flash_mode: str = "grow",
+                   flash_glow: float = 15.0,
+                   idle_glow: float = 0.3,
                    star_color=(0.4, 0.8, 1.0),
                    beam_color=(0.6, 0.9, 1.0),
                    observer_color="#ffdd55",
                    glow_strength: float = 4.0,
+                   show_axis: bool = False,
+                   axis_length: float = None,
+                   axis_color="#ffffff",
                    verbose: bool = True,
                    replace: bool = True,
                    name: str = "gwbpy_pulsar",
@@ -219,12 +240,27 @@ def animate_pulsar(radius: float = 1.0,
     flash_frames : float
         Minimum half-width of the flash, in frames.
     flash_gain : float
-        Marker size multiplier at the peak of a flash.
+        Marker size multiplier at the peak of a flash (flash_mode="grow").
+    flash_mode : str
+        How the marker shows a pulse: "grow" (default) makes it larger, "glow"
+        keeps its size and raises its emission from idle_glow to flash_glow.
+    flash_glow : float
+        Emission strength of the marker at the peak of a flash (flash_mode="glow").
+    idle_glow : float
+        Emission strength of the marker between flashes (flash_mode="glow").
     star_color, beam_color, observer_color : tuple or str
         Colors, as (r, g, b) numbers from 0 to 1 or a hex string such as
         "#66ccff". All glow (visible in Material Preview or renders).
     glow_strength : float
         Emission strength of the star.
+    show_axis : bool
+        Draw a thin line through the star along its spin axis. It stays fixed
+        while the star spins.
+    axis_length : float, optional
+        Distance of each end of the axis line from the star's center (default
+        2.2 star radii).
+    axis_color : tuple or str
+        Color of the axis line, as (r, g, b) numbers from 0 to 1 or a hex string.
     verbose : bool
         Print the details (warnings are always printed).
     replace : bool
@@ -252,6 +288,14 @@ def animate_pulsar(radius: float = 1.0,
             f"name, or use replace=True to replace it.")
     for col in (star_color, beam_color, observer_color):
         rgba(col)   # validate early
+    flash_mode = str(flash_mode).strip().lower()
+    if flash_mode not in ("grow", "glow"):
+        raise ValueError("flash_mode must be 'grow' or 'glow'.")
+    if flash_glow < 0 or idle_glow < 0:
+        raise ValueError("flash_glow and idle_glow must not be negative.")
+    rgba(axis_color)
+    if axis_length is not None and axis_length <= 0:
+        raise ValueError("axis_length must be positive.")
 
     scene = bpy.context.scene
     if frames is not None:
@@ -392,6 +436,17 @@ def animate_pulsar(radius: float = 1.0,
     south = new_object(f"{name}_beam_s", beam_mesh, tilt)
     south.rotation_euler = (float(np.pi), 0.0, 0.0)
 
+    if show_axis:
+        axis_half = float(axis_length) if axis_length is not None else 2.2 * radius
+        if axis_half <= radius:
+            print(f"[gwbpy] NOTE: axis_length ({axis_half:g}) is not longer than the star "
+                  f"radius ({radius:g}), so the axis line is hidden inside the star.")
+        axis_mat = make_material(f"{name}_axis", axis_color, emission=2.0,
+                                 roughness=1.0, specular=0.0)
+        axis_mesh = _axis_mesh(f"{name}_axis_mesh", axis_half, 0.03 * radius)
+        axis_mesh.materials.append(axis_mat)
+        new_object(f"{name}_axis", axis_mesh, pivot)    # fixed: it does not spin
+
     # Spin: two keyframes, linear interpolation, constant rate.
     total_angle = 2.0 * np.pi * (frames - 1) / period_frames
     rotor.rotation_euler = (0.0, 0.0, float(phi0))
@@ -410,9 +465,24 @@ def animate_pulsar(radius: float = 1.0,
         obs.location = (float(observer_distance * np.sin(zeta)), 0.0,
                         float(observer_distance * np.cos(zeta)))
 
+        use_glow = False
+        if flash_mode == "glow":
+            try:
+                _bsdf = next(n for n in obs_mat.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+                glow_sock = _bsdf.inputs["Emission Strength"]
+                glow_sock.default_value = float(idle_glow)
+                glow_sock.keyframe_insert("default_value", frame=1.0)
+                use_glow = True
+            except Exception as e:
+                print(f"[gwbpy] WARNING: could not animate the marker's glow ({e}); "
+                      f"it grows instead.")
+
         if mode == "always":
-            s = float(flash_gain)
-            obs.scale = (s, s, s)
+            if use_glow:
+                glow_sock.default_value = float(flash_glow)
+            else:
+                s = float(flash_gain)
+                obs.scale = (s, s, s)
         elif mode == "pulses":
             fw = max(float(flash_frames), 0.5 * max(widths) / (2.0 * np.pi) * period_frames)
             crossings = pulse_frames(1.0 - fw, frames + fw)
@@ -426,11 +496,20 @@ def animate_pulsar(radius: float = 1.0,
             for a_, b_ in zip(crossings[:-1], crossings[1:]):
                 pts.add(0.5 * (a_ + b_))
             for f in sorted(p for p in pts if 1.0 <= p <= frames):
-                s = 1.0 + (float(flash_gain) - 1.0) * envelope(f)
-                obs.scale = (s, s, s)
-                obs.keyframe_insert(data_path="scale", frame=float(f))
+                env = envelope(f)
+                if use_glow:
+                    glow_sock.default_value = (float(idle_glow)
+                                               + (float(flash_glow) - float(idle_glow)) * env)
+                    glow_sock.keyframe_insert("default_value", frame=float(f))
+                else:
+                    s = 1.0 + (float(flash_gain) - 1.0) * env
+                    obs.scale = (s, s, s)
+                    obs.keyframe_insert(data_path="scale", frame=float(f))
                 n_flash_keys += 1
-            _set_linear_interpolation(obs)
+            if use_glow:
+                _set_linear_interpolation(obs_mat.node_tree)
+            else:
+                _set_linear_interpolation(obs)
 
     if _info is not None:
         _info["mode"] = mode
