@@ -135,6 +135,46 @@ def _style_body(obj, kind, style):
     obj.data.materials.append(mat)
 
 
+def _is_old_binary_name(name):
+    """True for the names a binary's bodies get: gwbpy_body1 and gwbpy_body2, with or
+    without Blender's duplicate suffix (.001, .002, ...)."""
+    return re.sub(r"\.\d{3}$", "", str(name)) in ("gwbpy_body1", "gwbpy_body2")
+
+
+def _prepare_binary_names(replace):
+    """
+    Called just before a new binary's bodies are created. The ring, PTA and sheet
+    functions find the binary by the names gwbpy_body1 and gwbpy_body2, so a second
+    binary (named gwbpy_body1.001 by Blender) would be ignored in favor of the old
+    one. With replace=True the previous binary is removed; with replace=False a
+    warning explains the consequence.
+    """
+    old = [o for o in bpy.data.objects if _is_old_binary_name(o.name)]
+    if not old:
+        return
+    if not replace:
+        print("[gwbpy] WARNING: replace=False and a binary already exists, so the new bodies "
+              "get Blender's duplicate names (gwbpy_body1.001, ...). The ring, PTA and sheet "
+              "functions look for the names gwbpy_body1 and gwbpy_body2, so they keep using "
+              "the OLD binary. Use replace=True, or gwbpy.clear_scene().")
+        return
+    for o in old:
+        bpy.data.objects.remove(o, do_unlink=True)
+    for m in [m for m in bpy.data.meshes if m.users == 0 and m.name.startswith("gwbpy_body")]:
+        bpy.data.meshes.remove(m)
+    try:
+        for a in [a for a in bpy.data.actions if a.users == 0 and a.name.startswith("gwbpy_body")]:
+            bpy.data.actions.remove(a)
+    except Exception:
+        pass
+    print(f"[gwbpy] Replaced the previous binary ({len(old)} objects removed).")
+    if any(c.name.startswith(("gwbpy_pta", "gwbpy_ring", "gwbpy_spacetime", "gwbpy_geometry"))
+           for c in bpy.data.collections):
+        print("[gwbpy] NOTE: a polarization ring, PTA scene, geometry arrows or spacetime "
+              "sheet made from the old binary is not updated; rebuild it so that it "
+              "matches the new binary.")
+
+
 def _make_sphere(name: str, radius: float):
     mesh = bpy.data.meshes.new(name + "_mesh")
     bm = bmesh.new()
@@ -179,7 +219,7 @@ def _slowdown_text(slowdown: float) -> str:
 
 def _animate_circular(m1, m2, frames, separation_m, period_frames,
                       meters_per_unit, body_scale, show_paths,
-                      radius1_m, radius2_m, style, center):
+                      radius1_m, radius2_m, style, center, replace=True):
     """Constant circular orbit (Newtonian, Kepler's third law)."""
     if frames < 2:
         raise ValueError("frames must be at least 2.")
@@ -221,6 +261,7 @@ def _animate_circular(m1, m2, frames, separation_m, period_frames,
           f"sphere radii {size1:.3g} / {size2:.3g} units "
           f"(body_scale = {body_scale:g}).")
 
+    _prepare_binary_names(replace)
     body1 = _make_sphere("gwbpy_body1", size1)
     body2 = _make_sphere("gwbpy_body2", size2)
     _style_body(body1, style["kinds"][0], style)
@@ -292,7 +333,8 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
                              close_merger: bool = True,
                              max_close_frames: float = 30.0,
                              show_paths: bool = True,
-                             center=(0.0, 0.0, 0.0)):
+                             center=(0.0, 0.0, 0.0),
+                             replace: bool = True):
     """
     Animate a compact binary as two spheres.
 
@@ -399,6 +441,11 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
         Location of the binary's center of mass, in Blender units (default:
         the origin). A polarization ring or a PTA scene linked to a circular
         binary follows it.
+    replace : bool
+        Remove the previous binary (the objects named gwbpy_body1 and gwbpy_body2)
+        first (default True). A ring, PTA scene or sheet made from the old binary is
+        not updated. With False, the new bodies get Blender's duplicate names, and
+        the functions that read the binary keep using the old one.
     """
     if bpy is None:
         raise RuntimeError("animate_binary_physical() must be called from inside Blender.")
@@ -421,7 +468,7 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
             separation_m = _separation_for_f_gw(m1, m2, f_lower)
         _animate_circular(m1, m2, int(frames), separation_m, period_frames,
                           meters_per_unit, body_scale, show_paths,
-                          radius1_m, radius2_m, style, center)
+                          radius1_m, radius2_m, style, center, replace)
         return
 
     from . import physics
@@ -536,6 +583,7 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
             keep.append(i)
             last_f = frame_floats[i]
 
+    _prepare_binary_names(replace)
     body1 = _make_sphere("gwbpy_body1", size1 * body_scale)
     body2 = _make_sphere("gwbpy_body2", size2 * body_scale)
 
