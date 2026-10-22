@@ -152,7 +152,7 @@ def animate_pulsar(radius: float = 1.0,
                    phase_deg: float = 0.0,
                    flash_frames: float = 3.0,
                    flash_gain: float = 3.0,
-                   flash_mode: str = "grow",
+                   flash_mode: str = "glow",
                    flash_glow: float = 15.0,
                    idle_glow: float = 0.3,
                    star_color=(0.4, 0.8, 1.0),
@@ -176,8 +176,9 @@ def animate_pulsar(radius: float = 1.0,
     axis by beam_tilt_deg, so they sweep out a cone as the star turns. A
     tilt of 0 gives a glowing ball with no visible sweep.
 
-    Observer marker: a small sphere that grows whenever a beam points at
-    it (the pulse a radio telescope would record). By default it sits at
+    Observer marker: a small sphere that lights up (or, with flash_mode="grow",
+    grows) whenever a beam points at it (the pulse a radio telescope would
+    record). By default it sits at
     the angle observer_angle_deg from the spin axis (default: equal to
     beam_tilt_deg, so one beam sweeps right across it once per rotation).
     The flash lasts at least flash_frames frames so that it is visible
@@ -242,8 +243,8 @@ def animate_pulsar(radius: float = 1.0,
     flash_gain : float
         Marker size multiplier at the peak of a flash (flash_mode="grow").
     flash_mode : str
-        How the marker shows a pulse: "grow" (default) makes it larger, "glow"
-        keeps its size and raises its emission from idle_glow to flash_glow.
+        How the marker shows a pulse: "glow" (default) keeps its size and raises
+        its emission from idle_glow to flash_glow, "grow" makes it larger.
     flash_glow : float
         Emission strength of the marker at the peak of a flash (flash_mode="glow").
     idle_glow : float
