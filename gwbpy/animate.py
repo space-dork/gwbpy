@@ -182,7 +182,10 @@ def _make_sphere(name: str, radius: float):
     bm.to_mesh(mesh)
     bm.free()
     obj = bpy.data.objects.new(name, mesh)
-    bpy.context.collection.objects.link(obj)
+    target = bpy.context.collection
+    if target is None:
+        target = bpy.context.scene.collection
+    target.objects.link(obj)
     return obj
 
 

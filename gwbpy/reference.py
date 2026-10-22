@@ -41,6 +41,24 @@ def describe(name, fn):
     return format_signature(name, fn) + "\n\n" + doc
 
 
+def summary(fn, limit=100):
+    """One-line summary: the first sentence of the docstring's first paragraph, with
+    its lines joined, shortened to `limit` characters."""
+    doc = inspect.getdoc(fn) or ""
+    para = []
+    for line in doc.strip().splitlines():
+        if not line.strip():
+            break
+        para.append(line.strip())
+    text = " ".join(para)
+    cut = re.search(r"\.(\s|$)", text)
+    if cut:
+        text = text[:cut.start() + 1]
+    if len(text) > limit:
+        text = text[:limit - 3].rstrip() + "..."
+    return text
+
+
 def docs(function=None):
     """
     Print documentation of gwbpy's functions without using help().
@@ -54,8 +72,7 @@ def docs(function=None):
         width = max(len(n) for n in funcs)
         print("gwbpy functions. gwbpy.docs('name') shows all the options of one:")
         for n, fn in funcs.items():
-            doc = (inspect.getdoc(fn) or "").strip().splitlines()
-            print(f"  {n.ljust(width)}  {doc[0] if doc else ''}")
+            print(f"  {n.ljust(width)}  {summary(fn)}")
         return None
     if callable(function):
         name = getattr(function, "__name__", repr(function))
@@ -140,6 +157,11 @@ def self_test(verbose=True):
               and raised)
     check("docs() lists the functions, prints one function in full by name, dotted name "
           "or object, and suggests a close match for a typo", ok)
+
+    sums = {n: summary(f) for n, f in funcs.items()}
+    bad = [n for n, t in sums.items() if not t or len(t) > 100 or "\n" in t or "  " in t]
+    check("every function has a one-line summary of at most 100 characters", not bad,
+          "bad: " + ", ".join(bad) if bad else "")
 
     if verbose:
         print(f"{sum(results)} of {len(results)} checks passed.")

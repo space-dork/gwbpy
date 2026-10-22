@@ -2,7 +2,7 @@
 
 Gravitational-wave and pulsar visualization for Blender.
 
-**Status: alpha (0.1.0a3). Expect rough edges.** Pre-release on PyPI.
+**Status: alpha (0.1.0a4). Expect rough edges.** Pre-release on PyPI.
 
 ## What it does
 
@@ -24,7 +24,8 @@ Gravitational-wave and pulsar visualization for Blender.
 - `frame_scene()`, `camera_tour()`, `camera_orbit()`, `camera_targets()`: put
   the camera on any part of the scene, fly between parts, or circle them.
 - `draw_pta_geometry()`: arrows from the observer to the pulsars and along the
-  direction the wave travels, to recreate a PTA geometry diagram.
+  direction the wave travels, with optional x, y, z axes, angle arcs (theta,
+  phi, zeta) and text labels, to recreate a PTA geometry diagram.
 - `docs()`: print the full list of options of any function.
 - `clear_scene()`: remove what gwbpy made (or everything) to rebuild a scene.
 
@@ -37,11 +38,14 @@ including warnings, so keep Window > Toggle System Console open.
 
 ## Tested on
 
-- Blender 5.0 on Windows, with Ubuntu 24.04 under WSL2
-- The physics-environment setup script on Ubuntu 24.04
+- Blender 5.0 on Windows, with Ubuntu 24.04 under WSL2. Installing into Blender's
+  user modules folder with pip (see Install), then running the pure-Blender functions,
+  an inspiral binary through the physics worker, the residual plot's matplotlib worker,
+  and `setup()`.
+- The physics-environment build script from scratch on Ubuntu 24.04 (about 10 minutes).
 
-Not tested: macOS, other Linux distributions, Windows without WSL, and
-installing the PyPI release into Blender's own Python.
+Not tested: macOS, other Linux distributions, Windows without WSL, and the build
+script on a machine that lacks the system packages.
 
 ## What needs the physics environment
 
@@ -56,27 +60,47 @@ with no setup step.
 
 ## Install
 
-1. Get the `gwbpy` folder where Blender can import it. The route that has been
-   tested is to put the folder somewhere on disk (a wheel from PyPI is a zip
-   file, so you can unpack one) and add its parent folder to Blender's path, in
-   the Scripting tab:
+gwbpy is a pre-release, so pip needs `--pre`.
 
-        import sys
-        sys.path.insert(0, r"PATH_TO_FOLDER_CONTAINING_gwbpy")
-        import gwbpy
+1. Install it into Blender's user modules folder, once. In Blender's Scripting tab, run:
 
-2. For inspiral binaries only, install system packages once, in a Linux or WSL
-   terminal:
+        import sys, subprocess, bpy
+        mods = bpy.utils.user_resource('SCRIPTS', path="modules", create=True)
+        subprocess.run([sys.executable, "-m", "pip", "install", "--no-deps", "--pre",
+                        "--target", mods, "gwbpy"])
+
+   Then quit Blender completely and reopen it, so that it picks up the new folder.
+   From then on `import gwbpy` works in every file, with no path to set.
+
+   - `--no-deps` is deliberate: gwbpy needs numpy, which Blender already ships.
+     Without it, pip would put a second numpy beside Blender's and could break it.
+   - To update, quit Blender, delete the `gwbpy` and `gwbpy-*.dist-info` folders in
+     that modules folder, and run the snippet again.
+   - Each Blender version has its own modules folder, so repeat this for a new one.
+   - Without internet access, put the path of a downloaded `.whl` file in place of
+     `"gwbpy"` (and drop `--pre`).
+
+2. For inspiral binaries and the residual plot only, install system packages once, in a
+   Linux or WSL terminal:
 
         sudo apt update && sudo apt install -y python3-venv libgsl-dev swig build-essential libfftw3-dev libhdf5-dev
 
-3. Then build the physics environment, once:
+3. Then build the physics environment, once, in Blender:
 
+        import gwbpy
         gwbpy.setup()
 
-   The first run builds from source and takes about 10 minutes. Blender may
-   look frozen meanwhile. If system packages are missing, setup stops and prints
-   the exact command to run. Use `gwbpy.setup(force=True)` to rebuild.
+   The first run builds from source and takes about 10 minutes. Blender may look
+   frozen meanwhile; Window > Toggle System Console shows progress. If system
+   packages are missing, setup stops and prints the exact command to run. Use
+   `gwbpy.setup(force=True)` to rebuild.
+
+To work on gwbpy itself, add the repository folder to Blender's path at the start of a
+session instead of installing:
+
+        import sys
+        sys.path.insert(0, r"PATH_TO_REPOSITORY")
+        import gwbpy
 
 ## Examples
 

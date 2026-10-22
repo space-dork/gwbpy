@@ -95,6 +95,14 @@ def clear_scene(names=(), everything=False, dry_run=False):
     for c in colls:
         if c.name in bpy.data.collections:
             bpy.data.collections.remove(c)
+    # Point the view layer back at the scene's own collection, in case the active
+    # collection was one of those just removed.
+    try:
+        for sc in bpy.data.scenes:
+            for vl in sc.view_layers:
+                vl.active_layer_collection = vl.layer_collection
+    except Exception:
+        pass
     for kind in ("meshes", "cameras", "materials", "images", "actions"):
         n = 0
         for d in list(getattr(bpy.data, kind)):
