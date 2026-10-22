@@ -152,7 +152,8 @@ def _add_arrow(coll, base, mat, p0, p1, thickness, head_scale):
 
 def draw_pta_geometry(pulsars=True, gw=True, pulsar_fraction=1.0, gw_length=None,
                       pulsar_color="#e8e8e8", gw_color="#ff6644", thickness=None,
-                      head_scale=12.0, glow=2.0, pta_name="gwbpy_pta",
+                      head_scale=12.0, glow=2.0, axes=False, axes_length=None,
+                      axes_color="#9a9a9a", pta_name="gwbpy_pta",
                       replace=True, name="gwbpy_geometry"):
     """
     Draw the geometry of a pulsar timing array problem as arrows from the observer:
@@ -187,6 +188,13 @@ def draw_pta_geometry(pulsars=True, gw=True, pulsar_fraction=1.0, gw_length=None
         Head length in shaft radii (the head is at most 40% of an arrow).
     glow : float
         Emission strength (shows in Material Preview or renders).
+    axes : bool
+        Also draw the x, y and z axes as arrows from the observer along the world
+        axes (+x, +y, +z), as in a coordinate diagram. There are no text labels.
+    axes_length : float, optional
+        Length of each axis arrow (default 1.15 times the longest pulsar or GW arrow).
+    axes_color : tuple or str
+        Color of the axis arrows, as (r, g, b) numbers from 0 to 1 or a hex string.
     pta_name : str
         Name of the PTA scene (default "gwbpy_pta").
     replace : bool
@@ -206,6 +214,9 @@ def draw_pta_geometry(pulsars=True, gw=True, pulsar_fraction=1.0, gw_length=None
         raise ValueError("thickness must be positive.")
     rgba(pulsar_color)
     rgba(gw_color)
+    rgba(axes_color)
+    if axes_length is not None and axes_length <= 0:
+        raise ValueError("axes_length must be positive.")
     scene = bpy.context.scene
     if not replace and name in bpy.data.collections:
         raise ValueError(f"Arrows called {name!r} already exist. Give these a different "
@@ -241,6 +252,16 @@ def draw_pta_geometry(pulsars=True, gw=True, pulsar_fraction=1.0, gw_length=None
                        thick, head_scale)
         else:
             _add_arrow(coll, f"{name}_gw", gmat, a["start"], a["end"], thick, head_scale)
+
+    if axes:
+        alen = float(axes_length) if axes_length is not None else 1.15 * ref
+        amat = make_material(f"{name}_axes_mat", axes_color, emission=glow,
+                             roughness=1.0, specular=0.0)
+        for label, vec in (("x", (1.0, 0.0, 0.0)), ("y", (0.0, 1.0, 0.0)),
+                           ("z", (0.0, 0.0, 1.0))):
+            _add_arrow(coll, f"{name}_axis_{label}", amat, observer,
+                       observer + np.array(vec) * alen, thick, head_scale)
+        print(f"[gwbpy] Axis arrows x, y, z of length {alen:.3g} from the observer.")
 
     o = observer
     print(f"[gwbpy] Geometry arrows '{name}' from the observer at ({o[0]:.3g}, {o[1]:.3g}, "
