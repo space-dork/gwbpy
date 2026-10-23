@@ -12,9 +12,8 @@ the scene, its gravitational wave delays and advances the arrival of each
 pulse (see gwbpy.gwwave); the pulsars themselves do not move.
 
 This is a cartoon. Spin periods, light travel times and distances are
-not to scale (real pulsars spin in milliseconds and sit thousands of
-light-years away; here signals cross in tens of frames), and the timing
-shifts are hugely exaggerated.
+not to scale (here signals cross in tens of frames), and the timing
+shifts are greatly exaggerated.
 """
 
 import os
@@ -325,9 +324,9 @@ def animate_pta(n_pulsars: int = 5,
     travels from there toward the observer, so the observer's position
     sets the inclination (the observer must not be at the binary's
     center). The shifts follow the real geometry (each pulsar's response
-    depends on its direction relative to the wave) but are hugely
+    depends on its direction relative to the wave) but are greatly
     EXAGGERATED: the largest is gw_shift_frames frames, where real timing
-    residuals are tens to hundreds of nanoseconds. The formulas assume the
+    residuals are far smaller than those shown. The formulas assume the
     binary is far from the array (a note is printed if it is not), and the
     light travel time from the binary to the observer is ignored. For the
     effect to be visible, the GW period (half the binary's orbital period)
@@ -343,8 +342,7 @@ def animate_pta(n_pulsars: int = 5,
     each spin axis leans) come from `seed`, so a scene can be reproduced.
 
     NOT TO SCALE: spin periods, light travel times and distances are
-    cartoons (real pulsars spin in milliseconds and sit thousands of
-    light-years away). Everything is created in a collection named after
+    cartoons. Everything is created in a collection named after
     `name`, with one child collection per pulsar and one for the signals.
 
     Parameters
@@ -619,8 +617,8 @@ def animate_pta(n_pulsars: int = 5,
         print("[gwbpy] Spacing between successive pulses varies by up to "
               + ", ".join(f"{100 * v:.0f}%" for v in _mod)
               + " of the spin period, per pulsar (hard to see below about 20%).")
-        print("[gwbpy] The shifts are hugely EXAGGERATED (real timing residuals are "
-              "tens to hundreds of nanoseconds); their relative sizes follow the "
+        print("[gwbpy] The shifts are greatly EXAGGERATED (real timing residuals are "
+              "far smaller than those shown); their relative sizes follow the "
               "real geometry. The pulsars themselves do not move.")
         if float(np.median(ppc)) < 3.0:
             print(f"[gwbpy] WARNING: fewer than 3 pulses per GW cycle, so the "
@@ -796,8 +794,7 @@ def animate_pta(n_pulsars: int = 5,
             print(f"[gwbpy] Residual plot for pulsar {pidx}: {n_dots} dots, time "
                   f"axis frames 1 to {frames}, vertical axis +-{ymax:.1f} frames "
                   f"(this pulsar's peak delay is {float(peaks[pidx]):.2f} frames; "
-                  f"up means later). EXAGGERATED: real residuals are tens to "
-                  f"hundreds of nanoseconds.")
+                  f"up means later). EXAGGERATED: real residuals are far smaller than those shown.")
             if float(peaks[pidx]) < 1e-6:
                 print(f"[gwbpy] NOTE: pulsar {pidx} barely responds to this wave "
                       f"(its direction is almost along the line to the source), so "

@@ -104,7 +104,7 @@ def _prepare_bodies(system, m1, m2, ns_radius_km, inspiral):
         if kind == "NS":
             if mass > 3.0:
                 print(f"[gwbpy] NOTE: m{n} = {mass:g} Msun is above the usual "
-                      f"upper limit for a neutron star (roughly 2 to 3 Msun); "
+                      f"upper limit for a neutron star (taken as 3 Msun here; the true limit depends on the equation of state); "
                       f"such an object may be a black hole.")
             if radius_m <= _schwarzschild_radius_m(mass):
                 print(f"[gwbpy] WARNING: ns_radius_km={ns_radius_km:g} is smaller "
@@ -348,8 +348,8 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
         "NSBH"  m1 is a neutron star, m2 a black hole
     Case, hyphens and spaces are ignored, and "BH" / "NS" alone mean BHBH
     / NSNS. Black holes are drawn at their Schwarzschild radius. Neutron
-    stars are drawn at the fixed radius ns_radius_km (typical, and
-    equation-of-state dependent; real radii are roughly 10 to 14 km).
+    stars are drawn at the fixed radius ns_radius_km (a parameter, not a prediction; the radius of a neutron star depends on the
+    equation of state).
     Neutron stars glow by default. The glow is a styling choice, not
     physics, and shows in Material Preview or renders (the Solid viewport
     shows the plain color).
@@ -502,7 +502,7 @@ def animate_binary_physical(m1: float = 30.0, m2: float = 25.0,
 
     n_est = _estimated_orbits(m1, m2, f_lower)
     print(f"[gwbpy] Estimated orbits from {f_lower:.1f} Hz to merger: about "
-          f"{n_est:.0f} (leading-order Newtonian estimate, usually a little high).")
+          f"{n_est:.0f} (leading-order Newtonian estimate; it was higher than the model's count in the two cases compared).")
     if n_est > max_orbits:
         raise ValueError(
             f"About {n_est:.0f} orbits is more than max_orbits={max_orbits:g}; it "

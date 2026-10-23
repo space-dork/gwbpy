@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gwbpy"
-version = "0.1.0a4"
+version = "0.1.0a5"
 description = "Gravitational-wave visualizations for Blender (alpha)"
 readme = "README.md"
 license = "GPL-3.0-or-later"

@@ -268,7 +268,7 @@ def plot_residuals(res, pulsar=0, side="right", gap=0.15, width=None, position=N
     one dot per pulse, each dot at the frame its pulse arrives. The axes,
     labels and a faint copy of the curve are always visible. Up means a
     later arrival. The vertical scale is in frames and EXAGGERATED (real
-    residuals are tens to hundreds of nanoseconds); the plot says so.
+    residuals are far smaller than those shown); the plot says so.
 
     The image is drawn with matplotlib in the physics environment (run
     gwbpy.setup() once). The first run can be slow while matplotlib builds
@@ -431,7 +431,7 @@ def plot_residuals(res, pulsar=0, side="right", gap=0.15, width=None, position=N
           f"{w:.3g} x {h:.3g} units, {side} of '{pta_name}', vertical axis "
           f"+-{data['ymax']:.1f} frames (this pulsar's peak delay is "
           f"{data['peak']:.2f} frames; up means later). EXAGGERATED: real residuals "
-          f"are tens to hundreds of nanoseconds.")
+          f"are far smaller than those shown.")
     print("[gwbpy] " + (f"The plot faces camera '{cam.name}'." if cam is not None else
           "There is no camera yet: the plot faces the front view until you call "
           "frame_scene(), which re-aims it.")

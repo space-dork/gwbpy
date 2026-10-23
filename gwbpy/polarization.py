@@ -22,9 +22,8 @@ where Phi is the orbital phase and h is the displayed strain amplitude
     dv = (h_cross * u - h_plus * v) / 2
 
 The overall sign (the phase offset between ring and orbit) is a
-convention. This one was derived by hand from the quadrupole formula,
-ignoring light travel time: face-on, the ring is stretched perpendicular
-to the line joining the two bodies. Check conventions before quoting it.
+convention. This one was fixed by the implementation and has not been matched to a
+reference; light travel time from the source is ignored.
 """
 
 import re
@@ -158,7 +157,7 @@ def animate_gw_polarization(h: float = 0.2,
     and the ring's stretch direction rotates. i = 90 is edge-on: linear
     polarization at half the face-on amplitude.
 
-    The strain is EXAGGERATED: real strains are of order 1e-21, which
+    The strain is EXAGGERATED: real strains (GW150914 peaked at 1.0e-21), which
     would be invisible. The console prints the exaggeration factor. The
     first-order formulas are only valid for small h; above about 0.5 the
     picture is a cartoon.
@@ -328,7 +327,7 @@ def animate_gw_polarization(h: float = 0.2,
     print(f"[gwbpy] Inclination {inclination_deg:g} deg: {state} polarization "
           f"(h_plus amplitude {a_plus:.3g}, h_cross amplitude {a_cross:.3g}).")
     print(f"[gwbpy] Displayed strain h = {h:g}: EXAGGERATED by roughly "
-          f"{h / 1e-21:.0e} compared with a typical detected strain of order 1e-21.")
+          f"{h / 1e-21:.0e} relative to the peak strain of GW150914 (1.0e-21).")
     if h > 0.5:
         print("[gwbpy] WARNING: h > 0.5 is outside the small-strain "
               "approximation; treat the result as a cartoon.")

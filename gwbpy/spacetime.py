@@ -14,7 +14,7 @@ What is physics and what is picture:
   which is twice the plus polarization seen by an observer in the orbital
   plane (for an in-plane direction cos(iota) = 0, so there is no cross
   polarization). It gives a two-armed spiral, the chirp, and a 1/rho
-  falloff. Its height is NOT a physical displacement, and it is hugely
+  falloff. Its height is NOT a physical displacement, and it is greatly
   exaggerated. The wave speed c is a visual choice. The pattern is faded
   out inside the orbit, because the formula describes radiation, which
   has no meaning there.

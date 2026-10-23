@@ -99,7 +99,7 @@ def make_material(name: str, color, emission: float = 0.0, roughness: float = 0.
     if specular is not None and not _set_input(
             bsdf, ("Specular IOR Level", "Specular"), float(specular)):
         print(f"[gwbpy] WARNING: could not set the specular level of '{name}'; "
-              f"set it to 0 by hand in the material if it looks reflective.")
+              f"set it to 0 manually in the material if it looks reflective.")
     _set_input(bsdf, ("Metallic",), 0.0)
     if emission > 0:
         _set_input(bsdf, ("Emission Color", "Emission"), col)

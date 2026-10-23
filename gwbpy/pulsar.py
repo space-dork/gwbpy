@@ -191,8 +191,7 @@ def animate_pulsar(radius: float = 1.0,
     there. spin_azimuth_deg chooses which way the spin axis leans around
     the line of sight, and phase_deg is the rotation at frame 1.
 
-    This is a cartoon: the star is drawn at `radius` Blender units (a real
-    neutron star is about 12 km), the beams are opaque emissive cones, and
+    This is a cartoon: the star is drawn at `radius` Blender units (not to scale), the beams are opaque emissive cones, and
     the spin rate is set on screen by period_frames. If period_s (the real
     spin period, e.g. 0.00157 for a millisecond pulsar) is given, the
     console prints the slowdown factor.
