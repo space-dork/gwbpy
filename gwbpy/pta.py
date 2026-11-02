@@ -32,7 +32,8 @@ from . import gwwave
 from .animate import _set_linear_interpolation
 from .materials import make_material, make_texture_material, rgba
 from .polarization import _find_circular_binary
-from .pulsar import animate_pulsar, _uv_sphere_mesh, _cone_mesh
+from .camera import _view_direction
+from .pulsar import animate_pulsar, _aim_frame, _uv_sphere_mesh, _cone_mesh
 
 _PALETTE = ["#66ccff", "#ff8866", "#aaff66", "#cc88ff",
             "#ffdd55", "#66ffcc", "#ff66aa", "#99aaff"]
@@ -270,7 +271,7 @@ def _draw_residual_plot(coll, name, pts, ymax_frames, frames, center, right, up,
 def animate_pta(n_pulsars: int = 5,
                 positions=None,
                 distance: float = 20.0,
-                seed: int = 1,
+                seed: int = None,
                 observer_position=(0.0, 0.0, 0.0),
                 observer_size: float = None,
                 observer_color="#3377ff",
@@ -291,6 +292,7 @@ def animate_pta(n_pulsars: int = 5,
                 flash_gain: float = 1.0,
                 pulsar_colors=None,
                 link_binary: bool = True,
+                face_view="iso",
                 gw_shift_frames: float = None,
                 plot_pulsar=None,
                 plot_position=None,
@@ -301,7 +303,7 @@ def animate_pta(n_pulsars: int = 5,
                 plot_curve: bool = True,
                 plot_dot_scale: float = 1.0,
                 save_residuals=None,
-                shift_mode: str = "in_flight",
+                shift_mode: str = "at_pulsar",
                 frames: int = None,
                 max_packets: int = 1500,
                 replace: bool = True,
@@ -354,8 +356,10 @@ def animate_pta(n_pulsars: int = 5,
         distances between 0.6 and 1.2 times `distance`.
     distance : float
         Typical pulsar distance from the observer.
-    seed : int
-        Seed for the random choices.
+    seed : int, optional
+        Seed for the random choices. By default a new seed is drawn on every
+        call and printed, so the layout differs each time; pass that number
+        to reproduce a scene.
     observer_position : tuple
         Observer location (the "Earth" of the scene).
     observer_size, pulsar_radius : float, optional
@@ -406,6 +410,14 @@ def animate_pta(n_pulsars: int = 5,
     link_binary : bool
         Apply the gravitational wave of a circular binary in the scene, if
         there is one. With False, or with no binary, the pulses are steady.
+    face_view : str, tuple or None
+        Direction toward the viewer, used to orient the spin axes. A beam can
+        only sweep across the observer if the spin axis stays at the beam tilt
+        from the line to the observer, but the axis may turn around that line;
+        with face_view set, each pulsar takes the turn that points its spin
+        axis closest to the viewer, so the beams sweep face-on. A view name as
+        in frame_scene() ("iso", the default, "front", "top", ...), a direction
+        (x, y, z) from the scene toward the camera, or None for random turns.
     gw_shift_frames : float, optional
         The largest arrival-time shift shown, in frames (default: a quarter
         of the median spin period). It is limited to half the shortest
@@ -439,9 +451,9 @@ def animate_pta(n_pulsars: int = 5,
         zero is the steady schedule). The same arrays are returned as a
         dict whether or not a file is written.
     shift_mode : str
-        "in_flight" (default): pulses leave on the steady spin schedule,
+        "in_flight": pulses leave on the steady spin schedule,
         in step with the beams, and each takes a slightly different time
-        to arrive, so the spacing changes along the path. "at_pulsar":
+        to arrive, so the spacing changes along the path. "at_pulsar" (default):
         pulses leave already unevenly spaced and travel at constant speed,
         so the spacing pattern slides along the line unchanged. Arrival
         times at the observer are identical in both. Positions in flight
@@ -481,6 +493,11 @@ def animate_pta(n_pulsars: int = 5,
     if obs_pos.shape != (3,):
         raise ValueError("observer_position must be three numbers.")
 
+    seed_was_none = seed is None
+    if seed_was_none:
+        seed = int(np.random.SeedSequence().entropy % (2 ** 31))
+    seed = int(seed)
+    seed_note = f" (random; pass seed={seed} to reproduce)" if seed_was_none else ""
     rng = np.random.default_rng(seed)
     if positions is None:
         n = int(n_pulsars)
@@ -510,6 +527,15 @@ def animate_pta(n_pulsars: int = 5,
         raise ValueError("period_frames must be positive.")
     phases = rng.uniform(0.0, 360.0, n)
     gammas = rng.uniform(0.0, 360.0, n)
+    if face_view is not None:
+        v_view = _view_direction(face_view)
+        zeta_f = np.radians(beam_tilt_deg)
+        grid_g = np.linspace(0.0, 2.0 * np.pi, 361)[:-1]
+        for i in range(n):
+            d_i = obs_pos - pos[i]
+            best = max(range(len(grid_g)),
+                       key=lambda k: float(_aim_frame(d_i, zeta_f, grid_g[k])[2] @ v_view))
+            gammas[i] = np.degrees(grid_g[best])
 
     med = float(np.median(dists))
     if pulsar_radius is None:
@@ -592,7 +618,7 @@ def animate_pta(n_pulsars: int = 5,
 
     print(f"[gwbpy] PTA '{name}': {n} pulsars, distances "
           f"{dists.min():.3g} to {dists.max():.3g} units, spin periods "
-          f"{periods.min():.1f} to {periods.max():.1f} frames, seed {seed}, "
+          f"{periods.min():.1f} to {periods.max():.1f} frames, seed {seed}{seed_note}, "
           f"signals drawn as {style}.")
     print(f"[gwbpy] Signals travel at {speed:.3g} units per frame "
           f"({travel.min():.0f} to {travel.max():.0f} frames to arrive). "

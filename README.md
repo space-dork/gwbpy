@@ -146,7 +146,7 @@ orbital plane:
                                 period_frames=10, gw_shift_frames=4,
                                 travel_frames=38, pulsar_radius=0.4,
                                 observer_size=1.0, observer_texture="earth")
-        gwbpy.plot_residuals(res, pulsar=0)
+        gwbpy.plot_residuals(res)
 
 A rubber-sheet picture of an inspiral, with the camera kept inside the sheet:
 
@@ -217,9 +217,7 @@ second is the wave at the pulsar. The expression has the structure of the standa
 redshift of [6, 7] (the factor 1/(1 + Ω̂·p̂), an observer term, a pulsar term, and a
 retardation L(1 + Ω̂·p̂)/c), written for example as Eqs. (8) and (15) of [8]. gwbpy's sign
 convention: a positive strain along the line of sight lengthens the light travel time,
-and a positive delay means a later arrival. In the long-wavelength limit Eq. (8) of [8],
-with the redshift as defined there, has the opposite overall sign; this has not been
-reconciled. The pulsars do not move; the effect is a change of arrival times.
+and a positive delay means a later arrival. This is the ordering Δh_ij = h_ij(observer) − h_ij(pulsar) of Eq. (31) in [15] (arXiv version). The equivalent expression in [8] has a sign error, noted in footnote 2 of [15] and in [16]. The pulsars do not move; the effect is a change of arrival times.
 
 **Spacetime sheet.** The ripples are twice the plus polarization of the (2,2) strain
 seen in the orbital plane (analytic for a circular binary, from the model for an
@@ -272,8 +270,7 @@ What has not been done:
 - No comparison with numerical-relativity simulations or with other waveform codes
   beyond the published validation of SEOBNRv5HM [2].
 - No comparison with independent PTA software.
-- The overall sign of the timing delay has not been reconciled with Eq. (8) of [8], and
-  the sign and phase conventions of the polarization ring have not been matched to a
+- The sign and phase conventions of the polarization ring have not been matched to a
   reference (see Physical model).
 - Rendering has been tested on Blender 5.0 on Windows with WSL 2 only. macOS, other
   Linux distributions, Windows without WSL, and a build on a machine lacking the system
@@ -324,14 +321,14 @@ If you use gwbpy, please cite it:
         (2026), https://pypi.org/project/gwbpy/
 
 Inspiral binaries use pySEOBNR and SEOBNRv5HM, whose authors ask that results derived
-from them cite the software and the model [1, 2, 15]. Their environment also uses
+from them cite the software and the model [1, 2, 17]. Their environment also uses
 LALSuite, whose authors ask for citation of the suite and, for the Python interface,
 SWIGLAL [3, 4].
 
 ## Acknowledgments and third-party material
 
 - Software used: pySEOBNR [1] and SEOBNRv5HM [2]; LALSuite [3, 4]; NumPy [12]; SciPy [13];
-  Matplotlib [14]; Blender [17].
+  Matplotlib [14]; Blender [19].
 - The polarization pictures follow the conventions of [10]; the animations at
   <https://maxisi.github.io/gwpols/> are by Max Isi and are licensed CC-BY-SA 4.0. They
   are not reused in gwbpy.
@@ -343,14 +340,14 @@ SWIGLAL [3, 4].
   art-directed for a film and is not a scientific rendering. NASA states that content of
   this kind, including texture maps, is generally not subject to copyright in the United
   States, may be used for educational or informational purposes, and should be
-  acknowledged [16]. This use does not imply NASA endorsement.
+  acknowledged [18]. This use does not imply NASA endorsement.
 
 ## License
 
 gwbpy is released under the GNU General Public License, version 3 or (at your option) any
 later version (GPL-3.0-or-later); see `LICENSE`. pyseobnr is GPL-3.0-or-later and LALSuite
 is GPL-2.0-or-later. Blender's license requires published Python scripts that use its API
-to be shared under a GPL-compatible license [17]. The Earth image has the terms described
+to be shared under a GPL-compatible license [19]. The Earth image has the terms described
 above and is not covered by this license.
 
 ## References
@@ -395,10 +392,17 @@ above and is not covered by this license.
     (2020), doi:10.1038/s41592-019-0686-2.
 14. J. D. Hunter, "Matplotlib: a 2D graphics environment," Comput. Sci. Eng. 9, 90-95
     (2007), doi:10.1109/MCSE.2007.55.
+15. C. M. F. Mingarelli, T. Sidery, I. Mandel and A. Vecchio, "Characterising
+    gravitational wave stochastic background anisotropy with Pulsar Timing Arrays,"
+    Phys. Rev. D 88, 062005 (2013), doi:10.1103/PhysRevD.88.062005,
+    arXiv:1306.5394.
+16. L. G. Book and É. É. Flanagan, "Astrometric effects of a stochastic gravitational
+    wave background," Phys. Rev. D 83, 024024 (2011),
+    doi:10.1103/PhysRevD.83.024024, arXiv:1009.4192.
 
 Web resources (accessed October 2026):
 
-15. Citing pySEOBNR: <https://waveforms.docs.ligo.org/software/pyseobnr/source/citing.html>
-16. NASA Images and Media Usage Guidelines:
+17. Citing pySEOBNR: <https://waveforms.docs.ligo.org/software/pyseobnr/source/citing.html>
+18. NASA Images and Media Usage Guidelines:
     <https://www.nasa.gov/nasa-brand-center/images-and-media/>
-17. Blender license: <https://www.blender.org/about/license/>
+19. Blender license: <https://www.blender.org/about/license/>

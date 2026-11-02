@@ -246,7 +246,22 @@ def _make_material(name, bg_img, ov_img, frames, brightness):
     return mat, animated
 
 
-def plot_residuals(res, pulsar=0, side="right", gap=0.15, width=None, position=None,
+def _strongest_pulsar(res):
+    """Index of the pulsar with the largest peak delay (0 if there is no wave)."""
+    if not isinstance(res, dict) or not res.get("gw", False):
+        return 0
+    p = np.asarray(res.get("pulsar", []), dtype=int)
+    d = np.abs(np.asarray(res.get("delay_frames", []), dtype=float))
+    if p.size == 0 or p.shape != d.shape:
+        return 0
+    peaks = np.zeros(int(p.max()) + 1)
+    for i in range(len(peaks)):
+        m = p == i
+        peaks[i] = d[m].max() if np.any(m) else 0.0
+    return int(np.argmax(peaks))
+
+
+def plot_residuals(res, pulsar=None, side="right", gap=0.15, width=None, position=None,
                    camera=None, brightness=1.5, curve=True, dpi=150, dot_size=18.0,
                    plot_dir=None, replace=True):
     """
@@ -255,7 +270,7 @@ def plot_residuals(res, pulsar=0, side="right", gap=0.15, width=None, position=N
     Use the dictionary that animate_pta() returns:
 
         res = gwbpy.animate_pta(...)
-        gwbpy.plot_residuals(res, pulsar=0)
+        gwbpy.plot_residuals(res)
 
     The plot is a flat plane that copies the camera's rotation, so it is
     parallel to the image plane and upright in frame (it follows the camera
@@ -279,8 +294,9 @@ def plot_residuals(res, pulsar=0, side="right", gap=0.15, width=None, position=N
     ----------
     res : dict
         The dictionary returned by animate_pta().
-    pulsar : int
-        Index (0-based) of the pulsar to plot.
+    pulsar : int, optional
+        Index (0-based) of the pulsar to plot. Default: the pulsar with the
+        largest peak delay, which is the most informative one.
     side : str
         "right" (default), "left", "above" or "below" of the PTA, as seen
         from the camera.
@@ -328,6 +344,8 @@ def plot_residuals(res, pulsar=0, side="right", gap=0.15, width=None, position=N
     if not 50 <= dpi <= 400:
         raise ValueError("dpi must be between 50 and 400.")
 
+    if pulsar is None:
+        pulsar = _strongest_pulsar(res)
     data = _prepare(res, pulsar)
     if data is None:
         print("[gwbpy] NOTE: no residual plot, because no gravitational wave acts "
