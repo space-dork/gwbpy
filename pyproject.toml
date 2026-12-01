@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gwbpy"
-version = "0.1.0a6"
+version = "0.1.0a7"
 description = "Gravitational-wave visualizations for Blender (alpha)"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -24,3 +24,8 @@ include = ["gwbpy*"]
 
 [tool.setuptools.package-data]
 gwbpy = ["scripts/*.sh", "workers/*.py", "textures/*.jpg", "textures/*.txt"]
+
+[project.urls]
+Homepage = "https://github.com/space-dork/gwbpy"
+Source = "https://github.com/space-dork/gwbpy"
+Issues = "https://github.com/space-dork/gwbpy/issues"

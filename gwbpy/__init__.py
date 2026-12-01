@@ -10,7 +10,7 @@ from .annotate import draw_pta_geometry
 from .scene import clear_scene
 from .reference import docs
 
-__version__ = "0.1.0a6"
+__version__ = "0.1.0a7"
 __all__ = ["setup", "animate_binary_physical", "animate_gw_polarization",
            "animate_pulsar", "animate_pta", "frame_scene", "camera_tour",
            "camera_orbit", "camera_targets", "plot_residuals", "animate_spacetime",
