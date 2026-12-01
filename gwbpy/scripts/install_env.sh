@@ -53,7 +53,7 @@ echo "[gwbpy] Installing packages (first time takes about 10 minutes)..."
 # under the newest setuptools. Build it without isolation, using the older
 # setuptools installed here, plus setuptools-scm for its version number.
 "$UV" pip install --python "$PY" "setuptools<70" "setuptools-scm[toml]>=3.4.3" wheel numpy || exit 1
-"$UV" pip install --python "$PY" --no-build-isolation-package pygsl-lite pyseobnr lalsuite || exit 1
+"$UV" pip install --python "$PY" --no-build-isolation-package pygsl-lite pyseobnr==0.3.7 lalsuite==7.26.16 || exit 1
 
 echo "[gwbpy] Verifying..."
 "$PY" -c "from pyseobnr.generate_waveform import generate_modes_opt" || exit 1
