@@ -321,17 +321,16 @@ If you use gwbpy, please cite it:
         (2026), https://pypi.org/project/gwbpy/
 
 Inspiral binaries use pySEOBNR and SEOBNRv5HM, whose authors ask that results derived
-from them cite the software and the model [1, 2, 17]. Their environment also uses
+from them cite the software and the model [1, 2, 18]. Their environment also uses
 LALSuite, whose authors ask for citation of the suite and, for the Python interface,
 SWIGLAL [3, 4].
 
 ## Acknowledgments and third-party material
 
 - Software used: pySEOBNR [1] and SEOBNRv5HM [2]; LALSuite [3, 4]; NumPy [12]; SciPy [13];
-  Matplotlib [14]; Blender [19].
+  Matplotlib [14]; Blender [20].
 - The polarization pictures follow the conventions of [10]; the animations at
-  <https://maxisi.github.io/gwpols/> are by Max Isi and are licensed CC-BY-SA 4.0. They
-  are not reused in gwbpy.
+  <https://maxisi.github.io/gwpols/> are by Max Isi and are licensed CC-BY-SA 4.0. They are not reused in gwbpy. The SXS Collaboration (https://www.black-holes.org/) publishes related visualizations of simulated black-hole mergers and of how gravitational waves distort matter; its catalog of simulations is described in [17]. No SXS material is reused in gwbpy.
 - The Earth texture bundled with gwbpy (`gwbpy/textures/earth.jpg`, used with
   `observer_texture="earth"`) is "Equirectangular Projected Earth for LARGEST"
   (NASA Scientific Visualization Studio, <https://svs.gsfc.nasa.gov/3615/>): NASA/Goddard
@@ -340,14 +339,14 @@ SWIGLAL [3, 4].
   art-directed for a film and is not a scientific rendering. NASA states that content of
   this kind, including texture maps, is generally not subject to copyright in the United
   States, may be used for educational or informational purposes, and should be
-  acknowledged [18]. This use does not imply NASA endorsement.
+  acknowledged [19]. This use does not imply NASA endorsement.
 
 ## License
 
 gwbpy is released under the GNU General Public License, version 3 or (at your option) any
 later version (GPL-3.0-or-later); see `LICENSE`. pyseobnr is GPL-3.0-or-later and LALSuite
 is GPL-2.0-or-later. Blender's license requires published Python scripts that use its API
-to be shared under a GPL-compatible license [19]. The Earth image has the terms described
+to be shared under a GPL-compatible license [20]. The Earth image has the terms described
 above and is not covered by this license.
 
 ## References
@@ -399,10 +398,13 @@ above and is not covered by this license.
 16. L. G. Book and É. É. Flanagan, "Astrometric effects of a stochastic gravitational
     wave background," Phys. Rev. D 83, 024024 (2011),
     doi:10.1103/PhysRevD.83.024024, arXiv:1009.4192.
+17. M. Boyle, D. Hemberger, D. A. B. Iozzo, et al., "The SXS Collaboration catalog of
+    binary black hole simulations," Class. Quantum Grav. 36, 195006 (2019),
+    doi:10.1088/1361-6382/ab34e2, arXiv:1904.04831.
 
 Web resources (accessed October 2026):
 
-17. Citing pySEOBNR: <https://waveforms.docs.ligo.org/software/pyseobnr/source/citing.html>
-18. NASA Images and Media Usage Guidelines:
+18. Citing pySEOBNR: <https://waveforms.docs.ligo.org/software/pyseobnr/source/citing.html>
+19. NASA Images and Media Usage Guidelines:
     <https://www.nasa.gov/nasa-brand-center/images-and-media/>
-19. Blender license: <https://www.blender.org/about/license/>
+20. Blender license: <https://www.blender.org/about/license/>
